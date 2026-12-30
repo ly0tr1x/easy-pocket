@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
@@ -106,19 +107,80 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
     super.dispose();
   }
 
+  bool _retriedFallbackLocale = false;
+
+  String _friendlySpeechError(String raw) {
+    final code = raw.toLowerCase();
+    if (code.contains('no-speech') || code.contains('no_match') || code.contains('speech_timeout')) {
+      return 'No escuché nada. Habla más cerca del micrófono e inténtalo de nuevo.';
+    }
+    if (code.contains('not-allowed') || code.contains('permission')) {
+      return 'El navegador bloqueó el micrófono. Permite el acceso en el candado de la barra y recarga.';
+    }
+    if (code.contains('audio-capture') || code.contains('audio_error')) {
+      return 'No se pudo capturar audio. Revisa que otra app no esté usando tu micrófono.';
+    }
+    if (code.contains('network')) {
+      return 'Se necesita conexión estable para transcribir la voz en este navegador.';
+    }
+    if (code.contains('language')) {
+      return 'El idioma de voz no está disponible en este navegador.';
+    }
+    if (code.contains('service-not-allowed') || code.contains('not supported') || code.contains('not_supported')) {
+      return 'Este navegador no soporta dictado por voz. Prueba en Chrome o escribe la frase.';
+    }
+    if (code.contains('aborted')) {
+      return 'Dictado cancelado. Toca el micrófono para intentar de nuevo.';
+    }
+    if (code.contains('busy')) {
+      return 'El micrófono está ocupado. Espera un segundo y vuelve a tocar.';
+    }
+    return 'Error de voz ($raw). Puedes reintentar o escribir la frase.';
+  }
+
+  Future<void> _startListening({String? localeOverride}) async {
+    final locale = localeOverride ?? (kIsWeb ? 'es-VE' : 'es_VE');
+    await _speech.listen(
+      listenOptions: stt.SpeechListenOptions(
+        localeId: locale,
+        partialResults: true,
+        cancelOnError: false,
+        listenFor: const Duration(seconds: 30),
+        pauseFor: const Duration(seconds: 4),
+      ),
+      onResult: (result) {
+        if (!mounted) return;
+        final words = result.recognizedWords.trim();
+        if (words.isNotEmpty) {
+          setState(() {
+            _textCtrl.text = words;
+            _micHint = _bulkMode
+                ? 'Escuchando… toca el botón rojo cuando termines'
+                : 'Escuchando…';
+          });
+        }
+        if (!_bulkMode && result.finalResult && words.isNotEmpty) {
+          _applyPhrase(words);
+        }
+      },
+    );
+  }
+
   Future<void> _toggleMic() async {
     if (_isRecording) {
       await _speech.stop();
+      final text = _textCtrl.text.trim();
       setState(() {
         _isRecording = false;
         _micHint = 'Listo para revisar o volver a dictar';
       });
-      if (_textCtrl.text.trim().isNotEmpty) {
-        _applyPhrase(_textCtrl.text.trim());
+      if (text.isNotEmpty) {
+        _applyPhrase(text);
       }
       return;
     }
 
+    _retriedFallbackLocale = false;
     try {
       if (!_speechReady) {
         _speechReady = await _speech.initialize(
@@ -131,11 +193,19 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
               }
             }
           },
-          onError: (_) {
+          onError: (err) async {
             if (!mounted) return;
+            final msg = err.errorMsg;
+            if (msg.toLowerCase().contains('language') && !_retriedFallbackLocale) {
+              _retriedFallbackLocale = true;
+              try {
+                await _startListening(localeOverride: kIsWeb ? 'es-ES' : 'es_ES');
+                return;
+              } catch (_) {}
+            }
             setState(() {
               _isRecording = false;
-              _micHint = 'No se detectó micrófono; puedes escribir o probar un ejemplo.';
+              _micHint = _friendlySpeechError(msg);
             });
           },
         );
@@ -143,31 +213,20 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
 
       if (!_speechReady) {
         setState(() {
-          _micHint = 'Micrófono no disponible aquí; escribe la frase o usa un ejemplo.';
+          _micHint = 'Este navegador no habilitó el reconocimiento de voz. Prueba en Chrome o escribe la frase.';
         });
         return;
       }
 
       setState(() {
         _isRecording = true;
-        _micHint = 'Escuchando… toca de nuevo para terminar';
+        _micHint = 'Escuchando… habla ahora y toca para terminar';
       });
-      await _speech.listen(
-        listenOptions: stt.SpeechListenOptions(localeId: 'es_VE'),
-        onResult: (result) {
-          if (!mounted) return;
-          setState(() {
-            _textCtrl.text = result.recognizedWords;
-          });
-          if (result.finalResult && result.recognizedWords.trim().isNotEmpty) {
-            _applyPhrase(result.recognizedWords.trim());
-          }
-        },
-      );
-    } catch (_) {
+      await _startListening();
+    } catch (e) {
       setState(() {
         _isRecording = false;
-        _micHint = 'Micrófono no disponible aquí; escribe la frase o usa un ejemplo.';
+        _micHint = _friendlySpeechError(e.toString());
       });
     }
   }

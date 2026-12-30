@@ -28,6 +28,10 @@
 	<true/>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Easy Pocket usa Face ID opcionalmente para proteger tus finanzas locales.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Easy Pocket usa el micrófono para dictar tus gastos e ingresos por voz.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Easy Pocket convierte tu voz en movimientos para ahorrar tiempo al anotar.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
