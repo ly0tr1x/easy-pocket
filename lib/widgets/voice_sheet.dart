@@ -71,22 +71,11 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
   final stt.SpeechToText _speech = stt.SpeechToText();
   bool _speechReady = false;
   bool _isRecording = false;
-  bool _bulkMode = false;
-  String _micHint = 'Toca el micrófono o escribe lo que gastaste';
+  bool _retriedLocale = false;
+  String _micHint = 'Toca el micrófono para dictar o escribe abajo';
   String _phrase = '';
   List<_ParsedVoice> _items = [];
   final _textCtrl = TextEditingController();
-
-  static const _singleSamples = [
-    'Gasté 5000 en Banesco en mercado',
-    'Pagué 15 en Farmatodo con Zinli',
-    'Me entraron 250 en Binance por freelance',
-  ];
-
-  static const _bulkSamples = [
-    'Gasté 15 en Farmatodo con Zinli, 8 en café y 25 en gasolina',
-    'Pagué 5000 en Banesco mercado; 7,99 en Netflix con Zinli y me entraron 200 en Binance freelance',
-  ];
 
   @override
   void initState() {
@@ -107,59 +96,57 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
     super.dispose();
   }
 
-  bool _retriedFallbackLocale = false;
-
   String _friendlySpeechError(String raw) {
     final code = raw.toLowerCase();
     if (code.contains('no-speech') || code.contains('no_match') || code.contains('speech_timeout')) {
-      return 'No escuché nada. Habla más cerca del micrófono e inténtalo de nuevo.';
+      return 'No se escuchó voz. Habla cerca del micrófono o escribe abajo.';
     }
     if (code.contains('not-allowed') || code.contains('permission')) {
-      return 'El navegador bloqueó el micrófono. Permite el acceso en el candado de la barra y recarga.';
+      return 'El navegador bloqueó el micrófono. Permite el acceso en el candado de la barra.';
     }
     if (code.contains('audio-capture') || code.contains('audio_error')) {
-      return 'No se pudo capturar audio. Revisa que otra app no esté usando tu micrófono.';
+      return 'No se pudo usar el micrófono. Verifica que no esté ocupado por otra app.';
     }
     if (code.contains('network')) {
-      return 'Se necesita conexión estable para transcribir la voz en este navegador.';
-    }
-    if (code.contains('language')) {
-      return 'El idioma de voz no está disponible en este navegador.';
+      return 'Este navegador bloqueó el servicio de voz en la web. Prueba en Chrome o usa el micrófono de tu teclado en el campo de texto.';
     }
     if (code.contains('service-not-allowed') || code.contains('not supported') || code.contains('not_supported')) {
-      return 'Este navegador no soporta dictado por voz. Prueba en Chrome o escribe la frase.';
+      return 'Este navegador no soporta dictado directo. Usa Chrome o el micrófono de tu teclado abajo.';
     }
     if (code.contains('aborted')) {
-      return 'Dictado cancelado. Toca el micrófono para intentar de nuevo.';
+      return 'Dictado detenido. Toca el micrófono para intentar de nuevo.';
     }
     if (code.contains('busy')) {
-      return 'El micrófono está ocupado. Espera un segundo y vuelve a tocar.';
+      return 'El micrófono está ocupado. Espera un momento y vuelve a tocar.';
     }
-    return 'Error de voz ($raw). Puedes reintentar o escribir la frase.';
+    return 'No se pudo transcribir ($raw). Puedes usar el micrófono de tu teclado abajo.';
   }
 
   Future<void> _startListening({String? localeOverride}) async {
-    final locale = localeOverride ?? (kIsWeb ? 'es-VE' : 'es_VE');
+    // On Web, `continuous: true` (triggered when partialResults is true in speech_to_text_web)
+    // frequently causes `network` errors or empty transcripts. Using single-utterance mode
+    // with `es-US` (widely supported for Latin American Spanish) is much more reliable.
+    final locale = localeOverride ?? (kIsWeb ? 'es-US' : 'es_VE');
     await _speech.listen(
       listenOptions: stt.SpeechListenOptions(
         localeId: locale,
-        partialResults: true,
+        partialResults: !kIsWeb,
         cancelOnError: false,
         listenFor: const Duration(seconds: 30),
-        pauseFor: const Duration(seconds: 4),
+        pauseFor: const Duration(seconds: 3),
       ),
       onResult: (result) {
         if (!mounted) return;
         final words = result.recognizedWords.trim();
-        if (words.isNotEmpty) {
-          setState(() {
-            _textCtrl.text = words;
-            _micHint = _bulkMode
-                ? 'Escuchando… toca el botón rojo cuando termines'
-                : 'Escuchando…';
-          });
-        }
-        if (!_bulkMode && result.finalResult && words.isNotEmpty) {
+        if (words.isEmpty) return;
+        setState(() {
+          _textCtrl.text = words;
+          _textCtrl.selection = TextSelection.fromPosition(
+            TextPosition(offset: words.length),
+          );
+          _micHint = 'Detectado. Toca Enviar o dicta de nuevo.';
+        });
+        if (kIsWeb || result.finalResult) {
           _applyPhrase(words);
         }
       },
@@ -168,11 +155,15 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
 
   Future<void> _toggleMic() async {
     if (_isRecording) {
-      await _speech.stop();
+      try {
+        await _speech.stop();
+      } catch (_) {}
       final text = _textCtrl.text.trim();
       setState(() {
         _isRecording = false;
-        _micHint = 'Listo para revisar o volver a dictar';
+        _micHint = text.isEmpty
+            ? 'No se captó texto. Intenta de nuevo o escribe abajo.'
+            : 'Listo para revisar';
       });
       if (text.isNotEmpty) {
         _applyPhrase(text);
@@ -180,24 +171,30 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
       return;
     }
 
-    _retriedFallbackLocale = false;
+    _retriedLocale = false;
     try {
       if (!_speechReady) {
         _speechReady = await _speech.initialize(
           onStatus: (status) {
             if (!mounted) return;
-            if (status == 'done' || status == 'notListening') {
-              setState(() => _isRecording = false);
-              if (_textCtrl.text.trim().isNotEmpty && _items.isEmpty) {
-                _applyPhrase(_textCtrl.text.trim());
+            if (status == 'done' || status == 'notListening' || status == 'doneNoResult') {
+              final text = _textCtrl.text.trim();
+              setState(() {
+                _isRecording = false;
+                if (status == 'doneNoResult' && text.isEmpty) {
+                  _micHint = 'No se detectó texto en el audio. Intenta hablar más claro o usa el micrófono del teclado abajo.';
+                }
+              });
+              if (text.isNotEmpty && _items.isEmpty) {
+                _applyPhrase(text);
               }
             }
           },
           onError: (err) async {
             if (!mounted) return;
             final msg = err.errorMsg;
-            if (msg.toLowerCase().contains('language') && !_retriedFallbackLocale) {
-              _retriedFallbackLocale = true;
+            if (msg.toLowerCase().contains('language') && !_retriedLocale) {
+              _retriedLocale = true;
               try {
                 await _startListening(localeOverride: kIsWeb ? 'es-ES' : 'es_ES');
                 return;
@@ -213,14 +210,14 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
 
       if (!_speechReady) {
         setState(() {
-          _micHint = 'Este navegador no habilitó el reconocimiento de voz. Prueba en Chrome o escribe la frase.';
+          _micHint = 'Este navegador no habilitó el micrófono de voz. Usa el micrófono de tu teclado abajo.';
         });
         return;
       }
 
       setState(() {
         _isRecording = true;
-        _micHint = 'Escuchando… habla ahora y toca para terminar';
+        _micHint = 'Escuchando… puedes decir uno o varios movimientos';
       });
       await _startListening();
     } catch (e) {
@@ -231,43 +228,119 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
     }
   }
 
-  /// Splits bulk phrases by comma, semicolon, newline, or Spanish " y " before a verb/number.
+  /// Smart parser for Venezuelan numbers: supports "5000", "5,000", "5.000", "5.000,50", "7,99", "12.50".
+  double? _parseAmount(String rawToken) {
+    var s = rawToken.trim();
+    if (s.isEmpty) return null;
+    final hasComma = s.contains(',');
+    final hasDot = s.contains('.');
+    if (hasComma && hasDot) {
+      if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+        // 5.000,50 -> 5000.50
+        s = s.replaceAll('.', '').replaceAll(',', '.');
+      } else {
+        // 5,000.50 -> 5000.50
+        s = s.replaceAll(',', '');
+      }
+    } else if (hasComma) {
+      final parts = s.split(',');
+      if (parts.length == 2 && parts[1].length == 3 && parts[0].isNotEmpty) {
+        s = s.replaceAll(',', ''); // 5,000 -> 5000
+      } else {
+        s = s.replaceAll(',', '.'); // 7,99 -> 7.99
+      }
+    } else if (hasDot) {
+      final parts = s.split('.');
+      if (parts.length == 2 && parts[1].length == 3 && parts[0].isNotEmpty) {
+        s = s.replaceAll('.', ''); // 5.000 -> 5000
+      }
+    }
+    final val = double.tryParse(s);
+    return (val != null && val > 0) ? val : null;
+  }
+
+  /// Automatically splits a phrase into 1 or multiple movement clauses.
   List<String> _splitClauses(String raw) {
     final cleaned = raw.trim();
     if (cleaned.isEmpty) return const [];
     final parts = cleaned
-        .split(RegExp(r'\s*[;\n]+\s*|\s*,\s*(?=(?:y\s+)?(?:gast|pag|compr|entr|cobr|recib|\d))|\s+y\s+(?=(?:gast|pag|compr|entr|cobr|recib|me\s+entr|\d))', caseSensitive: false))
+        .split(
+          RegExp(
+            r'\s*[;\n]+\s*'
+            r'|\s*,\s*(?=(?:y\s+|también\s+|tambien\s+|además\s+|ademas\s+|luego\s+|después\s+|despues\s+)?(?:gast|pag|compr|entr|cobr|recib|me\s+entr|me\s+pag|transfer|envi|saqu|abon|deposit|\$|\d))'
+            r'|\s+(?:y|además|ademas|también|tambien|luego|después|despues)\s+(?=(?:gast|pag|compr|entr|cobr|recib|me\s+entr|me\s+pag|\$|\d))',
+            caseSensitive: false,
+          ),
+        )
         .map((s) => s.trim())
         .where((s) => s.isNotEmpty)
         .toList();
-    if (parts.length > 1) return parts;
-    return [cleaned];
+    return parts.isNotEmpty ? parts : [cleaned];
   }
 
-  _ParsedVoice? _parseClause(String input, Account? fallbackAccount) {
+  _ParsedVoice? _parseClause(
+    String input, {
+    Account? fallbackAccount,
+    TxType? fallbackType,
+  }) {
     final lower = input.toLowerCase();
-    final numMatch = RegExp(r'(\d+(?:[.,]\d{1,2})?)').firstMatch(input);
+    final numMatch = RegExp(r'(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)')
+        .firstMatch(input);
     if (numMatch == null) return null;
-    final rawAmt = numMatch.group(1)!.replaceAll(',', '.');
-    final amt = double.tryParse(rawAmt) ?? 0;
-    if (amt <= 0) return null;
+    final amt = _parseAmount(numMatch.group(1)!);
+    if (amt == null) return null;
 
-    final isIncome = lower.contains('entraron') ||
+    final hasIncomeWord = lower.contains('entraron') ||
         lower.contains('entró') ||
+        lower.contains('entro') ||
         lower.contains('cobré') ||
         lower.contains('cobre') ||
         lower.contains('recibí') ||
         lower.contains('recibi') ||
+        lower.contains('ingres') ||
         lower.contains('sueldo') ||
         lower.contains('quincena') ||
-        lower.contains('pagaron');
+        lower.contains('pagaron') ||
+        lower.contains('depositaron') ||
+        lower.contains('me pag');
+    final hasExpenseWord = lower.contains('gast') ||
+        lower.contains('pagu') ||
+        lower.contains('pague') ||
+        lower.contains('compr') ||
+        lower.contains('consum');
+
+    final type = hasIncomeWord
+        ? TxType.income
+        : hasExpenseWord
+            ? TxType.expense
+            : (fallbackType ?? TxType.expense);
 
     final data = ref.read(appStateProvider);
     Account account = fallbackAccount ?? data.accounts.first;
+    var matchedExplicitAccount = false;
     for (final a in data.accounts) {
       if (lower.contains(a.name.toLowerCase())) {
         account = a;
+        matchedExplicitAccount = true;
         break;
+      }
+    }
+    if (!matchedExplicitAccount) {
+      if (lower.contains('bolívar') || lower.contains('bolivar') || RegExp(r'\bbs\.?\b').hasMatch(lower)) {
+        account = data.accounts.firstWhere(
+          (a) => a.currency == CurrencyCode.ves,
+          orElse: () => account,
+        );
+      } else if (lower.contains('usdt') || lower.contains('binance')) {
+        account = data.accounts.firstWhere(
+          (a) => a.currency == CurrencyCode.usdt,
+          orElse: () => account,
+        );
+      } else if (lower.contains('dólar') || lower.contains('dolar') || lower.contains('usd') || lower.contains('\$')) {
+        account = data.accounts.firstWhere(
+          (a) => a.currency == CurrencyCode.usd,
+          orElse: () => account,
+        );
       }
     }
 
@@ -280,7 +353,6 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
       merchantId = matchedMerchant.id;
     }
 
-    final type = isIncome ? TxType.income : TxType.expense;
     final suggestedCatId = SmartCategorizer.suggestCategory(
       text: input,
       type: type,
@@ -288,6 +360,7 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
       history: data.transactions,
       merchantId: merchantId,
     );
+    final isIncome = type == TxType.income;
     final cat = data.categories.firstWhere(
       (c) => c.id == suggestedCatId,
       orElse: () => data.categories.firstWhere(
@@ -296,16 +369,19 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
       ),
     );
 
-    // Build a clean short title when there's no exact merchant match
     var title = matchedMerchant != null && merchantId != null
         ? matchedMerchant.name
         : cat.name;
     if (merchantId == null) {
-      final afterEn = RegExp(r'\ben\s+([a-záéíóúñ\s]{3,22})$', caseSensitive: false)
-          .firstMatch(input.trim());
-      if (afterEn != null) {
-        final cand = afterEn.group(1)!.trim();
-        if (!data.accounts.any((a) => a.name.toLowerCase() == cand.toLowerCase())) {
+      final afterPrep = RegExp(
+        r'\b(?:en|de|por)\s+([a-záéíóúñ][a-záéíóúñ0-9\s]{2,22})$',
+        caseSensitive: false,
+      ).firstMatch(input.trim());
+      if (afterPrep != null) {
+        final cand = afterPrep.group(1)!.trim();
+        final isAcc = data.accounts.any((a) => cand.toLowerCase().contains(a.name.toLowerCase()));
+        final isCur = ['dolar', 'dólar', 'bolivar', 'bolívar', 'usd', 'usdt', 'bs'].any(cand.toLowerCase().startsWith);
+        if (!isAcc && !isCur) {
           title = '${cand[0].toUpperCase()}${cand.substring(1)}';
         }
       }
@@ -327,18 +403,22 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
     final clauses = _splitClauses(phrase);
     final parsedList = <_ParsedVoice>[];
     Account? lastAccount;
+    TxType? lastType;
     for (final c in clauses) {
-      final p = _parseClause(c, lastAccount);
+      final p = _parseClause(c, fallbackAccount: lastAccount, fallbackType: lastType);
       if (p != null) {
         parsedList.add(p);
         lastAccount = p.account;
+        lastType = p.type;
       }
     }
     setState(() {
       _phrase = phrase;
       _isRecording = false;
       _items = parsedList;
-      if (parsedList.length > 1) _bulkMode = true;
+      if (parsedList.isEmpty) {
+        _micHint = 'No detecté un monto en "$phrase". Incluye una cantidad (ej. 15, 5000…).';
+      }
     });
   }
 
@@ -381,13 +461,17 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
   @override
   Widget build(BuildContext context) {
     final selectedCount = _items.where((i) => i.selected).length;
-    final samples = _bulkMode ? _bulkSamples : _singleSamples;
 
     return Container(
       constraints: BoxConstraints(
         maxHeight: MediaQuery.of(context).size.height * 0.9,
       ),
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 22),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        10,
+        20,
+        MediaQuery.of(context).viewInsets.bottom + 22,
+      ),
       decoration: BoxDecoration(
         color: EpColors.card(context),
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
@@ -409,7 +493,7 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
             children: [
               Expanded(
                 child: Text(
-                  _bulkMode ? 'Dictado masivo' : 'Dictar por voz',
+                  _items.length > 1 ? '${_items.length} movimientos detectados' : 'Dictar por voz',
                   style: TextStyle(
                     fontSize: 19,
                     fontWeight: FontWeight.w800,
@@ -424,21 +508,7 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
             ],
           ),
           if (_items.isEmpty) ...[
-            const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: EpColors.card2(context),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                children: [
-                  _modeTab(false, 'Un movimiento'),
-                  _modeTab(true, 'Varios a la vez'),
-                ],
-              ),
-            ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 16),
             GestureDetector(
               onTap: _toggleMic,
               child: AnimatedBuilder(
@@ -448,8 +518,8 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
                   return Transform.scale(
                     scale: s,
                     child: Container(
-                      width: 82,
-                      height: 82,
+                      width: 84,
+                      height: 84,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         gradient: LinearGradient(
@@ -476,24 +546,29 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
                 },
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             Text(
               _micHint,
               textAlign: TextAlign.center,
-              style: TextStyle(color: EpColors.muted(context), fontSize: 13),
+              style: TextStyle(
+                color: EpColors.muted(context),
+                fontSize: 13.2,
+                height: 1.35,
+              ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
             TextField(
               controller: _textCtrl,
-              maxLines: _bulkMode ? 3 : 1,
+              minLines: 1,
+              maxLines: 4,
+              textInputAction: TextInputAction.send,
               onSubmitted: (v) {
                 if (v.trim().isNotEmpty) _applyPhrase(v.trim());
               },
               decoration: InputDecoration(
-                hintText: _bulkMode
-                    ? 'Separa por comas: "15 Farmatodo, 8 café, 25 gasolina"'
-                    : 'Ej. "Gasté 5000 en Banesco en mercado"',
+                hintText: 'Escribe uno o varios movimientos aquí…',
                 suffixIcon: IconButton(
+                  tooltip: 'Procesar',
                   icon: Icon(Icons.arrow_forward_rounded, color: EpColors.accent(context)),
                   onPressed: () {
                     if (_textCtrl.text.trim().isNotEmpty) {
@@ -503,26 +578,12 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              alignment: WrapAlignment.center,
-              children: samples
-                  .map(
-                    (s) => ActionChip(
-                      label: Text(s, style: const TextStyle(fontSize: 12)),
-                      onPressed: () => _applyPhrase(s),
-                    ),
-                  )
-                  .toList(),
-            ),
           ] else ...[
             const SizedBox(height: 4),
             Text(
               '"$_phrase"',
               textAlign: TextAlign.center,
-              maxLines: 2,
+              maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontStyle: FontStyle.italic,
@@ -556,7 +617,11 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
                           ),
                         p.merchantId != null
                             ? BrandLogo(brandId: p.merchantId, size: 38, radius: 11)
-                            : const CategoryIconBox(iconKey: 'market', color: EpColors.green, size: 38),
+                            : CategoryIconBox(
+                                iconKey: p.type == TxType.income ? 'freelance' : 'market',
+                                color: p.type == TxType.income ? EpColors.green : EpColors.violet,
+                                size: 38,
+                              ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Column(
@@ -637,37 +702,12 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
               onPressed: () => setState(() {
                 _items = [];
                 _textCtrl.clear();
+                _micHint = 'Toca el micrófono para dictar o escribe abajo';
               }),
               child: Text('Dictar otro', style: TextStyle(color: EpColors.muted(context))),
             ),
           ],
         ],
-      ),
-    );
-  }
-
-  Widget _modeTab(bool bulk, String label) {
-    final active = _bulkMode == bulk;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () => setState(() => _bulkMode = bulk),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: active ? EpColors.accent(context) : Colors.transparent,
-            borderRadius: BorderRadius.circular(9),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: active ? Colors.white : EpColors.muted(context),
-            ),
-          ),
-        ),
       ),
     );
   }
