@@ -1,18 +1,18 @@
 {
-  "updated_at": "2026-12-30T03:47:41.804890+00:00",
+  "updated_at": "2026-12-30T11:33:47.880540+00:00",
   "source": "ve.dolarapi.com + binance_p2p",
   "rates": {
-    "bcv_usd": 950.0484,
-    "parallel_usd": 1101.3808,
-    "bcv_eur": 1013.5591,
-    "usdt_p2p": 1107.0
+    "bcv_usd": 950.6469,
+    "parallel_usd": 1099.8329,
+    "bcv_eur": 1014.4258,
+    "usdt_p2p": 1105.9
   },
   "history": [
     {
       "date": "2026-12-30",
-      "bcv_usd": 950.0484,
-      "bcv_eur": 1013.5591,
-      "usdt_p2p": 1107.0
+      "bcv_usd": 950.6469,
+      "bcv_eur": 1014.4258,
+      "usdt_p2p": 1105.9
     }
   ]
 }
