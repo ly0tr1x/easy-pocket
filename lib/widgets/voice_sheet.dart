@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -70,8 +72,15 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
   late final AnimationController _pulse;
   final stt.SpeechToText _speech = stt.SpeechToText();
   bool _speechReady = false;
-  bool _isRecording = false;
+  bool _userRecording = false; // stays true until user taps Stop OR silence timer completes
+  bool _engineListening = false;
+  bool _restarting = false;
   bool _retriedLocale = false;
+  double _soundLevel = 0.0; // normalized 0..1 for live voice ring
+  Timer? _silenceTimer;
+  Timer? _restartTimer;
+  String _committedText = '';
+  String _currentUtterance = '';
   String _micHint = 'Toca el micrófono para dictar o escribe abajo';
   String _phrase = '';
   List<_ParsedVoice> _items = [];
@@ -88,6 +97,9 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
 
   @override
   void dispose() {
+    _userRecording = false;
+    _silenceTimer?.cancel();
+    _restartTimer?.cancel();
     _pulse.dispose();
     _textCtrl.dispose();
     try {
@@ -96,10 +108,88 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
     super.dispose();
   }
 
+  String get _fullTranscript {
+    final a = _committedText.trim();
+    final b = _currentUtterance.trim();
+    if (a.isEmpty) return b;
+    if (b.isEmpty) return a;
+    if (a.toLowerCase().endsWith(b.toLowerCase())) return a;
+    return '$a, $b';
+  }
+
+  void _syncController() {
+    final full = _fullTranscript;
+    _textCtrl.text = full;
+    _textCtrl.selection = TextSelection.fromPosition(
+      TextPosition(offset: full.length),
+    );
+  }
+
+  void _commitCurrentUtterance() {
+    final cur = _currentUtterance.trim();
+    if (cur.isEmpty) return;
+    if (_committedText.trim().isEmpty) {
+      _committedText = cur;
+    } else if (!_committedText.trim().toLowerCase().endsWith(cur.toLowerCase())) {
+      _committedText = '${_committedText.trim()}, $cur';
+    }
+    _currentUtterance = '';
+    _syncController();
+  }
+
+  /// Smart silence sensor: waits 4 seconds after the last detected word before finalizing.
+  /// Every new word or voice activity resets the countdown so brief pauses never cut you off.
+  void _resetSilenceTimer() {
+    _silenceTimer?.cancel();
+    if (!_userRecording) return;
+    if (_fullTranscript.trim().isEmpty) return;
+    _silenceTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted || !_userRecording) return;
+      _finishAndProcess();
+    });
+  }
+
+  void _scheduleRestart() {
+    if (!_userRecording || _restarting) return;
+    _restarting = true;
+    _restartTimer?.cancel();
+    _restartTimer = Timer(const Duration(milliseconds: 140), () async {
+      _restarting = false;
+      if (!mounted || !_userRecording || _engineListening) return;
+      try {
+        await _startListening();
+      } catch (_) {
+        // Keep waiting silently; user can still tap Stop/Listo to process accumulated text.
+      }
+    });
+  }
+
+  Future<void> _finishAndProcess() async {
+    _userRecording = false;
+    _silenceTimer?.cancel();
+    _restartTimer?.cancel();
+    _commitCurrentUtterance();
+    try {
+      await _speech.stop();
+    } catch (_) {}
+    final text = _textCtrl.text.trim();
+    if (!mounted) return;
+    setState(() {
+      _engineListening = false;
+      _soundLevel = 0;
+      _micHint = text.isEmpty
+          ? 'No se captó voz. Intenta de nuevo o escribe abajo.'
+          : 'Listo para revisar';
+    });
+    if (text.isNotEmpty) {
+      _applyPhrase(text);
+    }
+  }
+
   String _friendlySpeechError(String raw) {
     final code = raw.toLowerCase();
     if (code.contains('no-speech') || code.contains('no_match') || code.contains('speech_timeout')) {
-      return 'No se escuchó voz. Habla cerca del micrófono o escribe abajo.';
+      return 'Escuchando… habla cuando estés listo';
     }
     if (code.contains('not-allowed') || code.contains('permission')) {
       return 'El navegador bloqueó el micrófono. Permite el acceso en el candado de la barra.';
@@ -108,13 +198,13 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
       return 'No se pudo usar el micrófono. Verifica que no esté ocupado por otra app.';
     }
     if (code.contains('network')) {
-      return 'Este navegador bloqueó el servicio de voz en la web. Prueba en Chrome o usa el micrófono de tu teclado en el campo de texto.';
+      return 'Este navegador bloqueó el servicio de voz en la web. Prueba en Chrome o usa el micrófono de tu teclado abajo.';
     }
     if (code.contains('service-not-allowed') || code.contains('not supported') || code.contains('not_supported')) {
       return 'Este navegador no soporta dictado directo. Usa Chrome o el micrófono de tu teclado abajo.';
     }
     if (code.contains('aborted')) {
-      return 'Dictado detenido. Toca el micrófono para intentar de nuevo.';
+      return 'Dictado pausado. Toca el micrófono para continuar.';
     }
     if (code.contains('busy')) {
       return 'El micrófono está ocupado. Espera un momento y vuelve a tocar.';
@@ -123,85 +213,105 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
   }
 
   Future<void> _startListening({String? localeOverride}) async {
-    // On Web, `continuous: true` (triggered when partialResults is true in speech_to_text_web)
-    // frequently causes `network` errors or empty transcripts. Using single-utterance mode
-    // with `es-US` (widely supported for Latin American Spanish) is much more reliable.
     final locale = localeOverride ?? (kIsWeb ? 'es-US' : 'es_VE');
+    _engineListening = true;
     await _speech.listen(
       listenOptions: stt.SpeechListenOptions(
         localeId: locale,
         partialResults: !kIsWeb,
         cancelOnError: false,
         listenFor: const Duration(seconds: 30),
-        pauseFor: const Duration(seconds: 3),
+        pauseFor: const Duration(seconds: 4),
       ),
+      onSoundLevelChange: (level) {
+        if (!mounted || !_userRecording) return;
+        final norm = ((level + 10) / 20).clamp(0.0, 1.0);
+        setState(() => _soundLevel = norm);
+        if (norm > 0.35 && _fullTranscript.trim().isNotEmpty) {
+          _resetSilenceTimer();
+        }
+      },
       onResult: (result) {
         if (!mounted) return;
         final words = result.recognizedWords.trim();
         if (words.isEmpty) return;
         setState(() {
-          _textCtrl.text = words;
-          _textCtrl.selection = TextSelection.fromPosition(
-            TextPosition(offset: words.length),
-          );
-          _micHint = 'Detectado. Toca Enviar o dicta de nuevo.';
+          _currentUtterance = words;
+          _syncController();
+          _micHint = 'Escuchando… sigue hablando o toca Listo';
         });
+        _resetSilenceTimer();
         if (kIsWeb || result.finalResult) {
-          _applyPhrase(words);
+          _commitCurrentUtterance();
+          if (_userRecording) {
+            _scheduleRestart();
+          }
         }
       },
     );
   }
 
   Future<void> _toggleMic() async {
-    if (_isRecording) {
-      try {
-        await _speech.stop();
-      } catch (_) {}
-      final text = _textCtrl.text.trim();
-      setState(() {
-        _isRecording = false;
-        _micHint = text.isEmpty
-            ? 'No se captó texto. Intenta de nuevo o escribe abajo.'
-            : 'Listo para revisar';
-      });
-      if (text.isNotEmpty) {
-        _applyPhrase(text);
-      }
+    if (_userRecording) {
+      await _finishAndProcess();
       return;
     }
 
+    // Seed buffer with anything the user already typed so dictating appends cleanly
+    _committedText = _textCtrl.text.trim();
+    _currentUtterance = '';
     _retriedLocale = false;
+    _userRecording = true;
+
     try {
       if (!_speechReady) {
         _speechReady = await _speech.initialize(
           onStatus: (status) {
             if (!mounted) return;
+            if (status == 'listening') {
+              setState(() => _engineListening = true);
+              return;
+            }
             if (status == 'done' || status == 'notListening' || status == 'doneNoResult') {
-              final text = _textCtrl.text.trim();
-              setState(() {
-                _isRecording = false;
-                if (status == 'doneNoResult' && text.isEmpty) {
-                  _micHint = 'No se detectó texto en el audio. Intenta hablar más claro o usa el micrófono del teclado abajo.';
-                }
-              });
-              if (text.isNotEmpty && _items.isEmpty) {
-                _applyPhrase(text);
+              _engineListening = false;
+              _commitCurrentUtterance();
+              if (_userRecording) {
+                // Keep session alive seamlessly across brief pauses!
+                _resetSilenceTimer();
+                _scheduleRestart();
+              } else {
+                setState(() => _soundLevel = 0);
               }
             }
           },
           onError: (err) async {
             if (!mounted) return;
+            _engineListening = false;
             final msg = err.errorMsg;
-            if (msg.toLowerCase().contains('language') && !_retriedLocale) {
+            final low = msg.toLowerCase();
+
+            // Ignore transient no-speech pauses while the user is still dictating
+            if (_userRecording &&
+                (low.contains('no-speech') || low.contains('no_match') || low.contains('speech_timeout'))) {
+              _commitCurrentUtterance();
+              _resetSilenceTimer();
+              _scheduleRestart();
+              return;
+            }
+
+            if (low.contains('language') && !_retriedLocale) {
               _retriedLocale = true;
               try {
                 await _startListening(localeOverride: kIsWeb ? 'es-ES' : 'es_ES');
                 return;
               } catch (_) {}
             }
+
+            _userRecording = false;
+            _silenceTimer?.cancel();
+            _restartTimer?.cancel();
             setState(() {
-              _isRecording = false;
+              _soundLevel = 0;
               _micHint = _friendlySpeechError(msg);
             });
           },
@@ -209,6 +319,7 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
       }
 
       if (!_speechReady) {
+        _userRecording = false;
         setState(() {
           _micHint = 'Este navegador no habilitó el micrófono de voz. Usa el micrófono de tu teclado abajo.';
         });
@@ -216,13 +327,16 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
       }
 
       setState(() {
-        _isRecording = true;
-        _micHint = 'Escuchando… puedes decir uno o varios movimientos';
+        _micHint = 'Escuchando… habla con calma; se procesa al callarte o tocar Listo';
       });
       await _startListening();
     } catch (e) {
+      _userRecording = false;
+      _engineListening = false;
+      _silenceTimer?.cancel();
+      _restartTimer?.cancel();
       setState(() {
-        _isRecording = false;
+        _soundLevel = 0;
         _micHint = _friendlySpeechError(e.toString());
       });
     }
@@ -236,23 +350,21 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
     final hasDot = s.contains('.');
     if (hasComma && hasDot) {
       if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
-        // 5.000,50 -> 5000.50
         s = s.replaceAll('.', '').replaceAll(',', '.');
       } else {
-        // 5,000.50 -> 5000.50
         s = s.replaceAll(',', '');
       }
     } else if (hasComma) {
       final parts = s.split(',');
       if (parts.length == 2 && parts[1].length == 3 && parts[0].isNotEmpty) {
-        s = s.replaceAll(',', ''); // 5,000 -> 5000
+        s = s.replaceAll(',', '');
       } else {
-        s = s.replaceAll(',', '.'); // 7,99 -> 7.99
+        s = s.replaceAll(',', '.');
       }
     } else if (hasDot) {
       final parts = s.split('.');
       if (parts.length == 2 && parts[1].length == 3 && parts[0].isNotEmpty) {
-        s = s.replaceAll('.', ''); // 5.000 -> 5000
+        s = s.replaceAll('.', '');
       }
     }
     final val = double.tryParse(s);
@@ -267,8 +379,8 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
         .split(
           RegExp(
             r'\s*[;\n]+\s*'
-            r'|\s*,\s*(?=(?:y\s+|también\s+|tambien\s+|además\s+|ademas\s+|luego\s+|después\s+|despues\s+)?(?:gast|pag|compr|entr|cobr|recib|me\s+entr|me\s+pag|transfer|envi|saqu|abon|deposit|\$|\d))'
-            r'|\s+(?:y|además|ademas|también|tambien|luego|después|despues)\s+(?=(?:gast|pag|compr|entr|cobr|recib|me\s+entr|me\s+pag|\$|\d))',
+            r'|\s*,\s*(?=(?:y\s+|también\s+|tambien\s+|además\s+|ademas\s+|luego\s+|después\s+|despues\s+)?(?:gast|pag|compr|entr|cobr|recib|me\s+entr|me\s+pag|transfer|envi|saqu|abon|deposit|otro\s+ingres|\$|\d))'
+            r'|\s+(?:y|además|ademas|también|tambien|luego|después|despues)\s+(?=(?:gast|pag|compr|entr|cobr|recib|me\s+entr|me\s+pag|otro\s+ingres|\$|\d))',
             caseSensitive: false,
           ),
         )
@@ -414,10 +526,11 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
     }
     setState(() {
       _phrase = phrase;
-      _isRecording = false;
+      _userRecording = false;
+      _engineListening = false;
       _items = parsedList;
       if (parsedList.isEmpty) {
-        _micHint = 'No detecté un monto en "$phrase". Incluye una cantidad (ej. 15, 5000…).';
+        _micHint = 'No detecté un monto en "$phrase". Incluye una cantidad.';
       }
     });
   }
@@ -508,40 +621,55 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
             ],
           ),
           if (_items.isEmpty) ...[
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             GestureDetector(
               onTap: _toggleMic,
               child: AnimatedBuilder(
                 animation: _pulse,
                 builder: (_, _) {
-                  final s = _isRecording ? 1.0 + (_pulse.value * 0.16) : 1.0;
-                  return Transform.scale(
-                    scale: s,
-                    child: Container(
-                      width: 84,
-                      height: 84,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: LinearGradient(
-                          colors: _isRecording
-                              ? const [Color(0xFFF87171), Color(0xFFEF4444)]
-                              : const [Color(0xFF8B6EFF), Color(0xFF6D4AFF)],
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: (_isRecording ? EpColors.red : EpColors.violet)
-                                .withValues(alpha: 0.45),
-                            blurRadius: 28,
-                            spreadRadius: 4,
+                  final levelBoost = _userRecording ? (_soundLevel * 0.14) : 0.0;
+                  final s = _userRecording ? 1.02 + (_pulse.value * 0.08) + levelBoost : 1.0;
+                  return Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      if (_userRecording)
+                        Container(
+                          width: 96 + (_pulse.value * 22) + (_soundLevel * 18),
+                          height: 96 + (_pulse.value * 22) + (_soundLevel * 18),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: EpColors.red.withValues(alpha: 0.14),
                           ),
-                        ],
+                        ),
+                      Transform.scale(
+                        scale: s,
+                        child: Container(
+                          width: 84,
+                          height: 84,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              colors: _userRecording
+                                  ? const [Color(0xFFF87171), Color(0xFFEF4444)]
+                                  : const [Color(0xFF8B6EFF), Color(0xFF6D4AFF)],
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: (_userRecording ? EpColors.red : EpColors.violet)
+                                    .withValues(alpha: 0.45),
+                                blurRadius: 28,
+                                spreadRadius: 4,
+                              ),
+                            ],
+                          ),
+                          child: Icon(
+                            _userRecording ? Icons.stop_rounded : Icons.mic_rounded,
+                            color: Colors.white,
+                            size: 36,
+                          ),
+                        ),
                       ),
-                      child: Icon(
-                        _isRecording ? Icons.stop_rounded : Icons.mic_rounded,
-                        color: Colors.white,
-                        size: 36,
-                      ),
-                    ),
+                    ],
                   );
                 },
               ),
@@ -551,19 +679,25 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
               _micHint,
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: EpColors.muted(context),
+                color: _userRecording ? EpColors.text(context) : EpColors.muted(context),
+                fontWeight: _userRecording ? FontWeight.w600 : FontWeight.w400,
                 fontSize: 13.2,
                 height: 1.35,
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             TextField(
               controller: _textCtrl,
-              minLines: 1,
-              maxLines: 4,
+              minLines: 2,
+              maxLines: 5,
               textInputAction: TextInputAction.send,
               onSubmitted: (v) {
-                if (v.trim().isNotEmpty) _applyPhrase(v.trim());
+                if (v.trim().isNotEmpty) {
+                  _userRecording = false;
+                  _silenceTimer?.cancel();
+                  _restartTimer?.cancel();
+                  _applyPhrase(v.trim());
+                }
               },
               decoration: InputDecoration(
                 hintText: 'Escribe uno o varios movimientos aquí…',
@@ -571,13 +705,28 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
                   tooltip: 'Procesar',
                   icon: Icon(Icons.arrow_forward_rounded, color: EpColors.accent(context)),
                   onPressed: () {
-                    if (_textCtrl.text.trim().isNotEmpty) {
-                      _applyPhrase(_textCtrl.text.trim());
+                    final v = _textCtrl.text.trim();
+                    if (v.isNotEmpty) {
+                      _userRecording = false;
+                      _silenceTimer?.cancel();
+                      _restartTimer?.cancel();
+                      _applyPhrase(v);
                     }
                   },
                 ),
               ),
             ),
+            if (_userRecording && _fullTranscript.trim().isNotEmpty) ...[
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _finishAndProcess,
+                  icon: const Icon(Icons.check_rounded, size: 18),
+                  label: const Text('Listo, procesar ahora'),
+                ),
+              ),
+            ],
           ] else ...[
             const SizedBox(height: 4),
             Text(
@@ -701,6 +850,8 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
             TextButton(
               onPressed: () => setState(() {
                 _items = [];
+                _committedText = '';
+                _currentUtterance = '';
                 _textCtrl.clear();
                 _micHint = 'Toca el micrófono para dictar o escribe abajo';
               }),
