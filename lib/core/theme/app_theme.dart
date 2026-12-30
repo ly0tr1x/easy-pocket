@@ -1,112 +1,232 @@
 import 'package:flutter/material.dart';
 
+/// Apple × Hostinger design tokens matching the approved Easy Pocket prototype.
+class EpColors {
+  // Primary violet accent
+  static const violet = Color(0xFF6D4AFF);
+  static const violetDeep = Color(0xFF4E2FD6);
+  static const violetLight = Color(0xFF673DE6);
+  static const violetSoft = Color(0x266D4AFF);
+  static const violetGlow = Color(0x4D6D4AFF);
+
+  // Dark palette (OLED-first)
+  static const darkBg = Color(0xFF09090D);
+  static const darkCard = Color(0xFF121218);
+  static const darkCard2 = Color(0xFF1A1A23);
+  static const darkLine = Color(0x14FFFFFF);
+  static const darkText = Color(0xFFF5F5F7);
+  static const darkMuted = Color(0xFF9898A6);
+
+  // Light palette
+  static const lightBg = Color(0xFFF6F6F9);
+  static const lightCard = Color(0xFFFFFFFF);
+  static const lightCard2 = Color(0xFFEFEEF5);
+  static const lightLine = Color(0x140E0E1A);
+  static const lightText = Color(0xFF0E0E14);
+  static const lightMuted = Color(0xFF666678);
+
+  // Semantic colors
+  static const green = Color(0xFF34D399);
+  static const greenDark = Color(0xFF15803D);
+  static const red = Color(0xFFF87171);
+  static const redDark = Color(0xFFDC2626);
+  static const amber = Color(0xFFFBBF24);
+  static const amberDark = Color(0xFFB45309);
+  static const blue = Color(0xFF60A5FA);
+
+  static Color bg(BuildContext ctx) =>
+      Theme.of(ctx).brightness == Brightness.dark ? darkBg : lightBg;
+  static Color card(BuildContext ctx) =>
+      Theme.of(ctx).brightness == Brightness.dark ? darkCard : lightCard;
+  static Color card2(BuildContext ctx) =>
+      Theme.of(ctx).brightness == Brightness.dark ? darkCard2 : lightCard2;
+  static Color line(BuildContext ctx) =>
+      Theme.of(ctx).brightness == Brightness.dark ? darkLine : lightLine;
+  static Color text(BuildContext ctx) =>
+      Theme.of(ctx).brightness == Brightness.dark ? darkText : lightText;
+  static Color muted(BuildContext ctx) =>
+      Theme.of(ctx).brightness == Brightness.dark ? darkMuted : lightMuted;
+  static Color accent(BuildContext ctx) =>
+      Theme.of(ctx).brightness == Brightness.dark ? violet : violetLight;
+  static Color incomeColor(BuildContext ctx) =>
+      Theme.of(ctx).brightness == Brightness.dark ? green : greenDark;
+  static Color dangerColor(BuildContext ctx) =>
+      Theme.of(ctx).brightness == Brightness.dark ? red : redDark;
+  static Color warnColor(BuildContext ctx) =>
+      Theme.of(ctx).brightness == Brightness.dark ? amber : amberDark;
+}
+
 class AppTheme {
-  // Calm, modern global fintech palette: deep slate + emerald teal + warm amber accent.
-  static const Color primary = Color(0xFF0F766E); // Teal 700
-  static const Color primaryLight = Color(0xFF14B8A6); // Teal 500
-  static const Color accent = Color(0xFFD97706); // Amber 600
-  static const Color danger = Color(0xFFDC2626); // Red 600
-  static const Color success = Color(0xFF15803D); // Green 700
-  static const Color info = Color(0xFF2563EB); // Blue 600
-
-  static const Color lightBg = Color(0xFFF6F8F9);
-  static const Color lightSurface = Colors.white;
-  static const Color lightBorder = Color(0xFFE5EAEE);
-
-  static const Color darkBg = Color(0xFF0B1116);
-  static const Color darkSurface = Color(0xFF141D25);
-  static const Color darkBorder = Color(0xFF23303C);
+  static const _fontFamily = 'PlusJakartaSans';
 
   static ThemeData light() {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: primary,
+    final cs = ColorScheme.fromSeed(
+      seedColor: EpColors.violetLight,
       brightness: Brightness.light,
-      primary: primary,
-      secondary: accent,
-      error: danger,
-      surface: lightSurface,
+      surface: EpColors.lightCard,
+    ).copyWith(
+      primary: EpColors.violetLight,
+      onPrimary: Colors.white,
+      surface: EpColors.lightCard,
+      onSurface: EpColors.lightText,
+      outline: EpColors.lightLine,
     );
-    return _base(scheme, lightBg, lightSurface, lightBorder);
-  }
 
-  static ThemeData dark() {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: primaryLight,
-      brightness: Brightness.dark,
-      primary: primaryLight,
-      secondary: const Color(0xFFF59E0B),
-      error: const Color(0xFFF87171),
-      surface: darkSurface,
-    );
-    return _base(scheme, darkBg, darkSurface, darkBorder);
-  }
-
-  static ThemeData _base(
-    ColorScheme scheme,
-    Color scaffoldBg,
-    Color cardColor,
-    Color borderColor,
-  ) {
-    final isDark = scheme.brightness == Brightness.dark;
     return ThemeData(
       useMaterial3: true,
-      colorScheme: scheme,
-      scaffoldBackgroundColor: scaffoldBg,
-      cardTheme: CardThemeData(
-        color: cardColor,
-        elevation: 0,
-        margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: borderColor),
-        ),
-      ),
-      appBarTheme: AppBarTheme(
-        backgroundColor: scaffoldBg,
-        foregroundColor: scheme.onSurface,
+      brightness: Brightness.light,
+      fontFamily: _fontFamily,
+      colorScheme: cs,
+      scaffoldBackgroundColor: EpColors.lightBg,
+      appBarTheme: const AppBarTheme(
+        centerTitle: false,
         elevation: 0,
         scrolledUnderElevation: 0,
-        centerTitle: false,
+        backgroundColor: Colors.transparent,
+        foregroundColor: EpColors.lightText,
         titleTextStyle: TextStyle(
-          fontSize: 20,
-          fontWeight: FontWeight.w700,
-          color: scheme.onSurface,
-          letterSpacing: -0.3,
+          fontFamily: _fontFamily,
+          fontSize: 22,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.6,
+          color: EpColors.lightText,
+        ),
+      ),
+      cardTheme: CardThemeData(
+        elevation: 0,
+        color: EpColors.lightCard,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: const BorderSide(color: EpColors.lightLine),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: isDark ? const Color(0xFF1B2631) : const Color(0xFFF1F5F7),
+        fillColor: EpColors.lightCard2,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide.none,
         ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: EpColors.lightLine),
+        ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: scheme.primary, width: 1.5),
+          borderSide: const BorderSide(color: EpColors.violetLight, width: 1.5),
         ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       ),
-      navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: cardColor,
-        indicatorColor: scheme.primary.withValues(alpha: isDark ? 0.22 : 0.14),
-        labelTextStyle: WidgetStateProperty.resolveWith((states) {
-          final selected = states.contains(WidgetState.selected);
-          return TextStyle(
-            fontSize: 11.5,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected
-                ? scheme.primary
-                : scheme.onSurface.withValues(alpha: 0.65),
-          );
-        }),
-        height: 68,
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: EpColors.violetLight,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+          textStyle: const TextStyle(
+            fontFamily: _fontFamily,
+            fontWeight: FontWeight.w700,
+            fontSize: 15,
+          ),
+        ),
       ),
-      snackBarTheme: SnackBarThemeData(
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: EpColors.lightCard,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
       ),
-      dividerColor: borderColor,
+      dividerColor: EpColors.lightLine,
+    );
+  }
+
+  static ThemeData dark() {
+    final cs = ColorScheme.fromSeed(
+      seedColor: EpColors.violet,
+      brightness: Brightness.dark,
+      surface: EpColors.darkCard,
+    ).copyWith(
+      primary: EpColors.violet,
+      onPrimary: Colors.white,
+      surface: EpColors.darkCard,
+      onSurface: EpColors.darkText,
+      outline: EpColors.darkLine,
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      fontFamily: _fontFamily,
+      colorScheme: cs,
+      scaffoldBackgroundColor: EpColors.darkBg,
+      appBarTheme: const AppBarTheme(
+        centerTitle: false,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        backgroundColor: Colors.transparent,
+        foregroundColor: EpColors.darkText,
+        titleTextStyle: TextStyle(
+          fontFamily: _fontFamily,
+          fontSize: 22,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.6,
+          color: EpColors.darkText,
+        ),
+      ),
+      cardTheme: CardThemeData(
+        elevation: 0,
+        color: EpColors.darkCard,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: const BorderSide(color: EpColors.darkLine),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: EpColors.darkCard2,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: EpColors.darkLine),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: EpColors.violet, width: 1.5),
+        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: EpColors.violet,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+          textStyle: const TextStyle(
+            fontFamily: _fontFamily,
+            fontWeight: FontWeight.w700,
+            fontSize: 15,
+          ),
+        ),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: EpColors.darkCard,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+      ),
+      dividerColor: EpColors.darkLine,
     );
   }
 }
+
+/// Convenience helper for tabular figures in currency displays.
+TextStyle tabular(TextStyle base) => base.copyWith(
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );

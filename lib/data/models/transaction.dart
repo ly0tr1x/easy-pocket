@@ -42,6 +42,7 @@ class MoneyTransaction {
   final double feeAmount; // Optional bank/Pago Móvil fee in [currency]
   final double igtfAmount; // Optional 3% IGTF in [currency]
   final DateTime date;
+  final String? merchantId;
   final List<PaymentSplit> mixedSplits;
 
   const MoneyTransaction({
@@ -61,6 +62,7 @@ class MoneyTransaction {
     this.feeAmount = 0,
     this.igtfAmount = 0,
     required this.date,
+    this.merchantId,
     this.mixedSplits = const [],
   });
 
@@ -75,7 +77,6 @@ class MoneyTransaction {
     if (currency == CurrencyCode.ves) {
       return rateUsed > 0 ? totalWithExtras / rateUsed : 0;
     }
-    // EUR: rateUsed stores VES per 1 USD? Keep simple approx when eur is converted via caller.
     return totalWithExtras;
   }
 
@@ -96,6 +97,7 @@ class MoneyTransaction {
     double? feeAmount,
     double? igtfAmount,
     DateTime? date,
+    String? merchantId,
     List<PaymentSplit>? mixedSplits,
   }) {
     return MoneyTransaction(
@@ -115,6 +117,7 @@ class MoneyTransaction {
       feeAmount: feeAmount ?? this.feeAmount,
       igtfAmount: igtfAmount ?? this.igtfAmount,
       date: date ?? this.date,
+      merchantId: merchantId ?? this.merchantId,
       mixedSplits: mixedSplits ?? this.mixedSplits,
     );
   }
@@ -136,6 +139,7 @@ class MoneyTransaction {
         'feeAmount': feeAmount,
         'igtfAmount': igtfAmount,
         'date': date.toIso8601String(),
+        'merchantId': merchantId,
         'mixedSplits': mixedSplits.map((e) => e.toJson()).toList(),
       };
 
@@ -159,6 +163,7 @@ class MoneyTransaction {
         feeAmount: (json['feeAmount'] as num?)?.toDouble() ?? 0,
         igtfAmount: (json['igtfAmount'] as num?)?.toDouble() ?? 0,
         date: DateTime.parse(json['date'] as String),
+        merchantId: json['merchantId'] as String?,
         mixedSplits: (json['mixedSplits'] as List<dynamic>?)
                 ?.map((e) => PaymentSplit.fromJson(e as Map<String, dynamic>))
                 .toList() ??

@@ -1,23 +1,29 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/constants/venezuela_presets.dart';
-import '../../core/services/ads_service.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/utils/alerts_engine.dart';
 import '../../core/utils/currency_math.dart';
 import '../../core/utils/formatters.dart';
+import '../../data/database/seed_data.dart';
 import '../../data/models/enums.dart';
+import '../../data/models/transaction.dart';
 import '../../providers/app_state.dart';
+import '../../widgets/brand_logo.dart';
 import '../../widgets/common_widgets.dart';
 import '../../widgets/transaction_sheet.dart';
+import '../../widgets/voice_sheet.dart';
+import '../stats/stats_screen.dart';
+import '../tools/shopping_list_screen.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
-  final ValueChanged<int> onNavigateTab;
-  final VoidCallback onOpenSettings;
+  final void Function(int tabIndex) onNavigateTab;
+  final void Function(SpendingAlert alert) onShowAlertBanner;
 
   const HomeScreen({
     super.key,
     required this.onNavigateTab,
-    required this.onOpenSettings,
+    required this.onShowAlertBanner,
   });
 
   @override
@@ -25,448 +31,757 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
-  bool _refreshingRates = false;
+  String _filter = 'all'; // all | expense | income | transfer
+
+  String _dayLabel(DateTime d) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final dt = DateTime(d.year, d.month, d.day);
+    final diff = today.difference(dt).inDays;
+    if (diff == 0) return 'Hoy';
+    if (diff == 1) return 'Ayer';
+    return Formatters.shortDate(d);
+  }
+
+  void _cycleCurrency() {
+    final data = ref.read(appStateProvider);
+    final next = switch (data.displayCurrency) {
+      CurrencyCode.usd => CurrencyCode.ves,
+      CurrencyCode.ves => CurrencyCode.usdt,
+      CurrencyCode.usdt => CurrencyCode.eur,
+      CurrencyCode.eur => CurrencyCode.usd,
+    };
+    ref.read(appStateProvider.notifier).setDisplayCurrency(next);
+  }
 
   Future<void> _refreshRates() async {
-    setState(() => _refreshingRates = true);
     try {
       final msg = await ref.read(appStateProvider.notifier).refreshRates();
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(msg)));
-      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Sin conexión. Usando última tasa guardada en caché.'),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _refreshingRates = false);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No se pudo actualizar la tasa ahora.')),
+      );
     }
+  }
+
+  void _showAlertsSheet(BuildContext context, List<SpendingAlert> alerts) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: EpColors.muted(ctx).withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Alertas de gasto',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: EpColors.text(ctx)),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Basadas en tus presupuestos y tu ingreso promedio.',
+              style: TextStyle(fontSize: 13, color: EpColors.muted(ctx)),
+            ),
+            const SizedBox(height: 14),
+            ...alerts.map((a) {
+              final color = switch (a.severity) {
+                AlertSeverity.critical => EpColors.dangerColor(ctx),
+                AlertSeverity.warning => EpColors.warnColor(ctx),
+                AlertSeverity.info => EpColors.accent(ctx),
+              };
+              return Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: color.withValues(alpha: 0.3)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      a.severity == AlertSeverity.critical
+                          ? Icons.warning_amber_rounded
+                          : Icons.notifications_active_outlined,
+                      color: color,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            a.title,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14,
+                              color: EpColors.text(ctx),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            a.detail,
+                            style: TextStyle(fontSize: 12.5, color: EpColors.muted(ctx)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+            const SizedBox(height: 6),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => const StatsScreen()),
+                  );
+                },
+                child: const Text('Ver estadísticas y consejos'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final data = ref.watch(appStateProvider);
     final notifier = ref.read(appStateProvider.notifier);
-    final cs = Theme.of(context).colorScheme;
-    final netWorth = notifier.netWorthIn(data.displayCurrency);
+    final net = notifier.netWorthIn(data.displayCurrency);
+    final alerts = AlertsEngine.evaluate(data);
 
-    // Current month cashflow (in displayCurrency).
-    final window = CurrencyMath.periodWindow(BudgetPeriod.monthly, DateTime.now());
-    var monthIncome = 0.0;
-    var monthExpense = 0.0;
+    final now = DateTime.now();
+    final monthStart = DateTime(now.year, now.month, 1);
+    double monthIncome = 0;
+    double monthExpense = 0;
     for (final tx in data.transactions) {
-      if (tx.date.isBefore(window.start) || tx.date.isAfter(window.end)) continue;
+      if (tx.date.isBefore(monthStart) || tx.type == TxType.transfer) continue;
       final val = CurrencyMath.convert(
         tx.totalWithExtras,
         tx.currency,
         data.displayCurrency,
         data.rates,
-        usdReference: tx.rateSource,
+        usdReference: data.defaultRateSource,
       );
       if (tx.type == TxType.income) monthIncome += val;
       if (tx.type == TxType.expense) monthExpense += val;
     }
 
-    final vesTotal = notifier.totalVesBalance();
-    final oldRate = data.rateHistory.isNotEmpty
-        ? data.rateHistory.first.bcvUsd
-        : data.rates.bcvUsd;
-    final vesLoss = CurrencyMath.vesLossUsd(
-      vesBalance: vesTotal,
-      oldRate: oldRate,
-      newRate: data.rates.bcvUsd,
-    );
-    final pendingCashea = notifier.totalPendingCasheaUsd();
+    // Available budget
+    double totalBudget = 0;
+    double spentBudget = 0;
+    for (final b in data.budgets) {
+      totalBudget += CurrencyMath.convert(
+        b.limitAmount,
+        b.currency,
+        data.displayCurrency,
+        data.rates,
+        usdReference: data.defaultRateSource,
+      );
+      for (final tx in data.transactions) {
+        if (tx.type != TxType.expense || tx.categoryId != b.categoryId || tx.date.isBefore(monthStart)) continue;
+        spentBudget += CurrencyMath.convert(
+          tx.totalWithExtras,
+          tx.currency,
+          data.displayCurrency,
+          data.rates,
+          usdReference: data.defaultRateSource,
+        );
+      }
+    }
+    final budgetLeft = (totalBudget - spentBudget).clamp(0.0, double.infinity);
+    final budgetRatio = totalBudget > 0 ? (spentBudget / totalBudget).clamp(0.0, 1.0) : 0.0;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Row(
-          children: [
-            Container(
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(
-                color: cs.primary,
-                borderRadius: BorderRadius.circular(9),
-              ),
-              child: const Icon(
-                Icons.account_balance_wallet_rounded,
-                color: Colors.white,
-                size: 18,
-              ),
-            ),
-            const SizedBox(width: 10),
-            const Text('Easy Pocket'),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Ocultar montos',
-            icon: Icon(
-              data.hideBalances
-                  ? Icons.visibility_off_rounded
-                  : Icons.visibility_rounded,
-            ),
-            onPressed: notifier.toggleHideBalances,
-          ),
-          IconButton(
-            tooltip: 'Actualizar tasas',
-            icon: _refreshingRates
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.sync_rounded),
-            onPressed: _refreshingRates ? null : _refreshRates,
-          ),
-          IconButton(
-            tooltip: 'Ajustes',
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: widget.onOpenSettings,
-          ),
-        ],
-      ),
-      body: RefreshIndicator(
-        onRefresh: _refreshRates,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
-          children: [
-            // --- Net Worth Hero Card ---
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    cs.primary,
-                    Color.lerp(cs.primary, Colors.black, 0.25)!,
+    // Upcoming BNPL installments
+    final nextCuotas = <({String platform, String merchant, String label, String due, double amountUsd})>[];
+    for (final p in data.casheaPlans) {
+      final nd = p.nextDue;
+      if (nd != null) {
+        nextCuotas.add((
+          platform: p.platform,
+          merchant: p.merchant,
+          label: nd.label,
+          due: Formatters.shortDate(nd.dueDate),
+          amountUsd: nd.amountUsd,
+        ));
+      }
+    }
+
+    // Filtered transactions grouped by date
+    final filtered = data.transactions.where((tx) {
+      if (_filter == 'expense') return tx.type == TxType.expense;
+      if (_filter == 'income') return tx.type == TxType.income;
+      if (_filter == 'transfer') return tx.type == TxType.transfer;
+      return true;
+    }).toList();
+
+    final grouped = <String, List<MoneyTransaction>>{};
+    for (final tx in filtered) {
+      final label = _dayLabel(tx.date);
+      grouped.putIfAbsent(label, () => []).add(tx);
+    }
+
+    final dark = Theme.of(context).brightness == Brightness.dark;
+
+    return SafeArea(
+      bottom: false,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 118),
+        children: [
+          // Header
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Hola', style: TextStyle(fontSize: 13, color: EpColors.muted(context))),
+                    Text(
+                      'Tu dinero hoy',
+                      style: TextStyle(
+                        fontSize: 25,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.8,
+                        color: EpColors.text(context),
+                      ),
+                    ),
                   ],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
                 ),
+              ),
+              IconButton(
+                tooltip: 'Estadísticas y consejos',
+                style: IconButton.styleFrom(
+                  backgroundColor: EpColors.card(context),
+                  side: BorderSide(color: EpColors.line(context)),
+                ),
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => const StatsScreen()),
+                  );
+                },
+                icon: Icon(Icons.bar_chart_rounded, color: EpColors.accent(context), size: 20),
+              ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: _refreshRates,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: EpColors.card(context),
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(color: EpColors.line(context)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: const BoxDecoration(
+                          color: EpColors.green,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        'BCV ${data.rates.bcvUsd.toStringAsFixed(2).replaceAll('.', ',')}',
+                        style: tabular(TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: EpColors.text(context),
+                        )),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          // Hero balance card
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(26),
+              border: Border.all(color: EpColors.line(context)),
+              gradient: LinearGradient(
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+                colors: dark
+                    ? [const Color(0xFF281B57), EpColors.darkCard, EpColors.darkCard]
+                    : [const Color(0xFFEBE6FF), Colors.white, Colors.white],
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      'Balance total',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: EpColors.muted(context),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    GestureDetector(
+                      onTap: notifier.toggleHideBalances,
+                      child: Icon(
+                        data.hideBalances
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                        size: 16,
+                        color: EpColors.muted(context),
+                      ),
+                    ),
+                    const Spacer(),
+                    GestureDetector(
+                      onTap: _cycleCurrency,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: dark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : Colors.black.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          '${data.displayCurrency.code} ▾',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: EpColors.text(context),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  Formatters.money(net, data.displayCurrency, hidden: data.hideBalances),
+                  style: tabular(TextStyle(
+                    fontSize: 36,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -1.4,
+                    color: EpColors.text(context),
+                  )),
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _QuickAction(
+                      icon: Icons.add_rounded,
+                      label: 'Anotar',
+                      primary: true,
+                      onTap: () => showTransactionSheet(
+                        context,
+                        onAlert: widget.onShowAlertBanner,
+                      ),
+                    ),
+                    _QuickAction(
+                      icon: Icons.mic_rounded,
+                      label: 'Voz',
+                      tint: EpColors.accent(context),
+                      onTap: () => showVoiceSheet(
+                        context,
+                        onAlert: widget.onShowAlertBanner,
+                      ),
+                    ),
+                    _QuickAction(
+                      icon: Icons.swap_horiz_rounded,
+                      label: 'P2P',
+                      onTap: () => showTransactionSheet(
+                        context,
+                        initialType: TxType.transfer,
+                      ),
+                    ),
+                    _QuickAction(
+                      icon: Icons.shopping_cart_outlined,
+                      label: 'Mercado',
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const ShoppingListScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // Month income / expense KPIs
+          Row(
+            children: [
+              Expanded(
+                child: _KpiTile(
+                  label: 'Ingresos del mes',
+                  value: Formatters.money(
+                    monthIncome,
+                    data.displayCurrency,
+                    hidden: data.hideBalances,
+                    showSign: true,
+                  ),
+                  valueColor: EpColors.incomeColor(context),
+                  active: _filter == 'income',
+                  onTap: () => setState(() => _filter = _filter == 'income' ? 'all' : 'income'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _KpiTile(
+                  label: 'Gastos del mes',
+                  value: '-${Formatters.money(monthExpense, data.displayCurrency, hidden: data.hideBalances)}',
+                  valueColor: EpColors.text(context),
+                  active: _filter == 'expense',
+                  onTap: () => setState(() => _filter = _filter == 'expense' ? 'all' : 'expense'),
+                ),
+              ),
+            ],
+          ),
+
+          // Smart spending alert strip (only visible when alerts exist)
+          if (alerts.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            GestureDetector(
+              onTap: () => _showAlertsSheet(context, alerts),
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: EpColors.dangerColor(context).withValues(alpha: dark ? 0.14 : 0.08),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: EpColors.dangerColor(context).withValues(alpha: 0.28),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: EpColors.dangerColor(context).withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(
+                        Icons.warning_amber_rounded,
+                        color: EpColors.dangerColor(context),
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            alerts.length == 1
+                                ? '1 alerta activa'
+                                : '${alerts.length} alertas activas',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14,
+                              color: EpColors.text(context),
+                            ),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            alerts.first.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: EpColors.muted(context),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(Icons.chevron_right_rounded, color: EpColors.dangerColor(context)),
+                  ],
+                ),
+              ),
+            ),
+          ],
+
+          // Available budget card
+          if (totalBudget > 0) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: EpColors.card(context),
                 borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: EpColors.line(context)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        'Patrimonio total',
-                        style: TextStyle(color: Colors.white70, fontSize: 13),
+                      Text(
+                        'Disponible para gastar',
+                        style: TextStyle(fontSize: 13, color: EpColors.muted(context)),
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: CurrencyCode.values.map((c) {
-                            final active = c == data.displayCurrency;
-                            return InkWell(
-                              onTap: () => notifier.setDisplayCurrency(c),
-                              borderRadius: BorderRadius.circular(999),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 3,
-                                ),
-                                child: Text(
-                                  c.code,
-                                  style: TextStyle(
-                                    color: active ? Colors.white : Colors.white70,
-                                    fontWeight: active
-                                        ? FontWeight.w800
-                                        : FontWeight.w500,
-                                    fontSize: 11,
-                                  ),
-                                ),
-                              ),
-                            );
-                          }).toList(),
+                      const Spacer(),
+                      GestureDetector(
+                        onTap: () => widget.onNavigateTab(2),
+                        child: Text(
+                          'Presupuestos ›',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: EpColors.accent(context),
+                          ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  TabularAmountText(
-                    amount: netWorth,
-                    currency: data.displayCurrency,
-                    hidden: data.hideBalances,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 32,
+                  const SizedBox(height: 6),
+                  Text(
+                    Formatters.money(budgetLeft, data.displayCurrency, hidden: data.hideBalances),
+                    style: tabular(TextStyle(
+                      fontSize: 22,
                       fontWeight: FontWeight.w800,
-                      letterSpacing: -0.6,
-                    ),
+                      color: EpColors.text(context),
+                    )),
                   ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _MiniFlowTile(
-                          label: 'Ingresos mes',
-                          amount: monthIncome,
-                          currency: data.displayCurrency,
-                          hidden: data.hideBalances,
-                          icon: Icons.south_west_rounded,
-                          color: const Color(0xFF86EFAC),
-                        ),
+                  const SizedBox(height: 10),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: LinearProgressIndicator(
+                      value: budgetRatio,
+                      minHeight: 7,
+                      backgroundColor: EpColors.card2(context),
+                      valueColor: AlwaysStoppedAnimation(
+                        budgetRatio >= 0.9 ? EpColors.dangerColor(context) : EpColors.accent(context),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _MiniFlowTile(
-                          label: 'Gastos mes',
-                          amount: monthExpense,
-                          currency: data.displayCurrency,
-                          hidden: data.hideBalances,
-                          icon: Icons.north_east_rounded,
-                          color: const Color(0xFFFCA5A5),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 12),
+          ],
 
-            // --- Compact Venezuela Exchange Rate Strip ---
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  RatePill(
-                    label: 'BCV USD',
-                    value: Formatters.rate(data.rates.bcvUsd),
-                  ),
-                  const SizedBox(width: 8),
-                  RatePill(
-                    label: 'BCV EUR',
-                    value: Formatters.rate(data.rates.bcvEur),
-                    accent: const Color(0xFF2563EB),
-                  ),
-                  const SizedBox(width: 8),
-                  RatePill(
-                    label: 'USDT P2P',
-                    value: Formatters.rate(data.rates.usdtP2p),
-                    accent: const Color(0xFFD97706),
-                  ),
-                  const SizedBox(width: 8),
-                  RatePill(
-                    label: 'Brecha',
-                    value: Formatters.percent(data.rates.gapPercent),
-                    accent: data.rates.gapPercent > 10
-                        ? const Color(0xFFDC2626)
-                        : const Color(0xFF0F766E),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            // --- Quick Action Tiles ---
-            Row(
-              children: [
-                Expanded(
-                  child: _QuickCard(
-                    icon: Icons.currency_exchange_rounded,
-                    label: 'Devaluación Bs.',
-                    value: vesTotal > 0
-                        ? '-${Formatters.money(vesLoss, CurrencyCode.usd, hidden: data.hideBalances)}'
-                        : 'Sin Bs.',
-                    subtitle: 'vs. hace ${data.rateHistory.length} días',
-                    color: const Color(0xFFDC2626),
-                    onTap: () => widget.onNavigateTab(3),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _QuickCard(
-                    icon: Icons.calendar_month_rounded,
-                    label: 'Cashea pendiente',
-                    value: Formatters.money(
-                      pendingCashea,
-                      CurrencyCode.usd,
-                      hidden: data.hideBalances,
-                    ),
-                    subtitle:
-                        '${data.casheaPlans.where((p) => !p.isCompleted).length} plan(es) activo(s)',
-                    color: const Color(0xFFD97706),
-                    onTap: () => widget.onNavigateTab(2),
-                  ),
-                ),
-              ],
-            ),
-
-            AdBannerSlot(
-              enabled: data.showAdBanner,
-              onSupportTap: widget.onOpenSettings,
-            ),
-
+          // Upcoming BNPL installments (Cashea / Krece / Ubii)
+          if (nextCuotas.isNotEmpty) ...[
             const SizedBox(height: 18),
             SectionHeader(
-              title: 'Movimientos recientes',
-              actionLabel: 'Registrar',
-              onAction: () => showTransactionSheet(context),
+              title: 'Próximas cuotas',
+              actionLabel: 'Ver todas',
+              onAction: () => widget.onNavigateTab(2),
             ),
             const SizedBox(height: 8),
-
-            if (data.transactions.isEmpty)
-              EmptyStateCard(
-                icon: Icons.bolt_rounded,
-                title: 'Tu bolsillo está listo',
-                subtitle:
-                    'Registra tu primer gasto, ingreso o cambio P2P en 2 toques. Todo se guarda cifrado en tu dispositivo.',
-                actionLabel: 'Agregar movimiento',
-                onAction: () => showTransactionSheet(context),
-              )
-            else
-              Card(
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: data.transactions.take(15).length,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
-                  itemBuilder: (_, idx) {
-                    final tx = data.transactions[idx];
-                    final cat = notifier.categoryById(tx.categoryId);
-                    final acc = notifier.accountById(tx.accountId);
-                    final isExpense = tx.type == TxType.expense;
-                    final isTransfer = tx.type == TxType.transfer;
-                    return Dismissible(
-                      key: ValueKey(tx.id),
-                      direction: DismissDirection.endToStart,
-                      background: Container(
-                        alignment: Alignment.centerRight,
-                        padding: const EdgeInsets.only(right: 20),
-                        color: cs.error,
-                        child: const Icon(Icons.delete_outline_rounded,
-                            color: Colors.white),
-                      ),
-                      onDismissed: (_) => notifier.deleteTransaction(tx.id),
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor:
-                              Color(cat.colorValue).withValues(alpha: 0.14),
-                          child: Icon(
-                            VenezuelaPresets.iconFromKey(cat.iconKey),
-                            color: Color(cat.colorValue),
-                            size: 20,
-                          ),
-                        ),
-                        title: Text(
-                          tx.title,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        subtitle: Text(
-                          '${acc?.name ?? 'Cuenta'} · ${Formatters.shortDate(tx.date)} · ${tx.rateSource.shortLabel}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: cs.onSurface.withValues(alpha: 0.6),
-                          ),
-                        ),
-                        trailing: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            TabularAmountText(
-                              amount: isExpense
-                                  ? -tx.totalWithExtras
-                                  : tx.amount,
-                              currency: tx.currency,
-                              hidden: data.hideBalances,
-                              showSign: !isTransfer,
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: isTransfer
-                                    ? cs.onSurface
-                                    : isExpense
-                                        ? cs.error
-                                        : const Color(0xFF15803D),
-                              ),
-                            ),
-                            if (tx.feeAmount > 0 || tx.igtfAmount > 0)
+            ...nextCuotas.take(2).map(
+                  (c) => Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(13),
+                    decoration: BoxDecoration(
+                      color: EpColors.card(context),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: EpColors.line(context)),
+                    ),
+                    child: Row(
+                      children: [
+                        BrandLogo(brandId: c.platform, size: 42, radius: 12),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
                               Text(
-                                'inc. fee/IGTF',
+                                '${c.platform[0].toUpperCase()}${c.platform.substring(1)} · ${c.merchant}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 10,
-                                  color: cs.onSurface.withValues(alpha: 0.5),
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14.5,
+                                  color: EpColors.text(context),
                                 ),
                               ),
-                          ],
+                              Text(
+                                '${c.label} · vence ${c.due}',
+                                style: TextStyle(fontSize: 12, color: EpColors.muted(context)),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    );
-                  },
+                        Text(
+                          Formatters.money(c.amountUsd, CurrencyCode.usd, hidden: data.hideBalances),
+                          style: tabular(TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                            color: EpColors.text(context),
+                          )),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
           ],
+
+          // Organized Movements section with filter pills + grouped by date
+          const SizedBox(height: 18),
+          SectionHeader(
+            title: 'Movimientos',
+            actionLabel: filtered.isEmpty ? null : '${filtered.length}',
+            onAction: filtered.isEmpty ? null : () {},
+          ),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _filterChip('all', 'Todo'),
+                _filterChip('expense', 'Gastos'),
+                _filterChip('income', 'Ingresos'),
+                _filterChip('transfer', 'P2P'),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (filtered.isEmpty)
+            EmptyStateCard(
+              icon: Icons.receipt_long_rounded,
+              title: 'Sin movimientos aquí',
+              subtitle: 'Toca + para registrar un gasto, ingreso o cambio P2P.',
+              actionLabel: 'Anotar ahora',
+              onAction: () => showTransactionSheet(context, onAlert: widget.onShowAlertBanner),
+            )
+          else
+            ...grouped.entries.map((entry) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6, bottom: 8, left: 4),
+                    child: Text(
+                      entry.key,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: EpColors.muted(context),
+                      ),
+                    ),
+                  ),
+                  ...entry.value.map((tx) => _TxTile(tx: tx, data: data)),
+                ],
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  Widget _filterChip(String id, String label) {
+    final active = _filter == id;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: GestureDetector(
+        onTap: () => setState(() => _filter = id),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 8),
+          decoration: BoxDecoration(
+            color: active ? EpColors.accent(context) : EpColors.card(context),
+            borderRadius: BorderRadius.circular(99),
+            border: Border.all(
+              color: active ? EpColors.accent(context) : EpColors.line(context),
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: active ? Colors.white : EpColors.muted(context),
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-class _MiniFlowTile extends StatelessWidget {
-  final String label;
-  final double amount;
-  final CurrencyCode currency;
-  final bool hidden;
+class _QuickAction extends StatelessWidget {
   final IconData icon;
-  final Color color;
+  final String label;
+  final bool primary;
+  final Color? tint;
+  final VoidCallback onTap;
 
-  const _MiniFlowTile({
-    required this.label,
-    required this.amount,
-    required this.currency,
-    required this.hidden,
+  const _QuickAction({
     required this.icon,
-    required this.color,
+    required this.label,
+    this.primary = false,
+    this.tint,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
+    return GestureDetector(
+      onTap: onTap,
+      child: Column(
         children: [
-          Icon(icon, color: color, size: 18),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: const TextStyle(color: Colors.white70, fontSize: 11),
-                ),
-                TabularAmountText(
-                  amount: amount,
-                  currency: currency,
-                  hidden: hidden,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13.5,
-                  ),
-                ),
-              ],
+          Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              color: primary
+                  ? EpColors.accent(context)
+                  : tint != null
+                      ? tint!.withValues(alpha: 0.16)
+                      : EpColors.card2(context),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: primary
+                    ? Colors.transparent
+                    : (tint ?? EpColors.line(context)).withValues(alpha: tint != null ? 0.4 : 1),
+              ),
+            ),
+            child: Icon(
+              icon,
+              size: 23,
+              color: primary ? Colors.white : (tint ?? EpColors.text(context)),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: EpColors.text(context),
             ),
           ),
         ],
@@ -475,71 +790,136 @@ class _MiniFlowTile extends StatelessWidget {
   }
 }
 
-class _QuickCard extends StatelessWidget {
-  final IconData icon;
+class _KpiTile extends StatelessWidget {
   final String label;
   final String value;
-  final String subtitle;
-  final Color color;
+  final Color valueColor;
+  final bool active;
   final VoidCallback onTap;
 
-  const _QuickCard({
-    required this.icon,
+  const _KpiTile({
     required this.label,
     required this.value,
-    required this.subtitle,
-    required this.color,
+    required this.valueColor,
+    required this.active,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Card(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(15),
+        decoration: BoxDecoration(
+          color: EpColors.card(context),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: active ? EpColors.accent(context) : EpColors.line(context),
+            width: active ? 1.4 : 1,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: TextStyle(fontSize: 12, color: EpColors.muted(context))),
+            const SizedBox(height: 6),
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: tabular(TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w800,
+                color: valueColor,
+              )),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TxTile extends ConsumerWidget {
+  final MoneyTransaction tx;
+  final AppData data;
+
+  const _TxTile({required this.tx, required this.data});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final notifier = ref.read(appStateProvider.notifier);
+    final acc = notifier.accountById(tx.accountId);
+    final cat = notifier.categoryById(tx.categoryId);
+    final isIn = tx.type == TxType.income;
+    final prefix = isIn ? '+' : tx.type == TxType.expense ? '-' : '';
+
+    return Dismissible(
+      key: ValueKey(tx.id),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: 20),
+        decoration: BoxDecoration(
+          color: EpColors.dangerColor(context).withValues(alpha: 0.2),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Icon(Icons.delete_outline_rounded, color: EpColors.dangerColor(context)),
+      ),
+      onDismissed: (_) => notifier.deleteTransaction(tx.id),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.all(13),
+        decoration: BoxDecoration(
+          color: EpColors.card(context),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: EpColors.line(context)),
+        ),
+        child: Row(
+          children: [
+            tx.merchantId != null
+                ? BrandLogo(brandId: tx.merchantId, size: 42, radius: 12)
+                : CategoryIconBox(
+                    iconKey: cat.iconKey,
+                    color: Color(cat.colorValue),
+                    size: 42,
+                  ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(icon, size: 18, color: color),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: cs.onSurface.withValues(alpha: 0.7),
-                      ),
-                      overflow: TextOverflow.ellipsis,
+                  Text(
+                    tx.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14.5,
+                      color: EpColors.text(context),
                     ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${cat.name} · ${acc?.name ?? ''}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: EpColors.muted(context)),
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
-              Text(
-                value,
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                  color: color,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-              Text(
-                subtitle,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: cs.onSurface.withValues(alpha: 0.55),
-                ),
-              ),
-            ],
-          ),
+            ),
+            Text(
+              '$prefix${Formatters.money(tx.totalWithExtras, tx.currency, hidden: data.hideBalances)}',
+              style: tabular(TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 14.5,
+                color: isIn ? EpColors.incomeColor(context) : EpColors.text(context),
+              )),
+            ),
+          ],
         ),
       ),
     );

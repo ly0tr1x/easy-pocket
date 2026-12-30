@@ -1,7 +1,8 @@
-import 'dart:io';
+import 'dart:convert';
 
 import 'package:csv/csv.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 
@@ -56,7 +57,7 @@ class BackupService {
     return '\uFEFF${csv.encode(rows)}';
   }
 
-  /// Import generic CSV or Wallet by BudgetBakers CSV exports into Easy Pocket transactions.
+  /// Import generic CSV exports into Easy Pocket transactions.
   static List<MoneyTransaction> parseCsvTransactions({
     required String rawCsv,
     required String fallbackAccountId,
@@ -133,22 +134,28 @@ class BackupService {
     return imported;
   }
 
-  /// Writes text content to a temp file and invokes the native share sheet
-  /// (lets users save directly to Google Drive, iCloud, Files, or WhatsApp).
+  /// Cross-platform share without direct `dart:io` imports (works cleanly on Android, iOS & Web).
   static Future<void> shareTextFile({
     required String filename,
     required String content,
     required String subject,
   }) async {
-    final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/$filename');
-    await file.writeAsString(content);
-    await SharePlus.instance.share(
-      ShareParams(
-        files: [XFile(file.path)],
-        subject: subject,
-      ),
-    );
+    final bytes = Uint8List.fromList(utf8.encode(content));
+    final mime = filename.endsWith('.csv') ? 'text/csv' : 'text/plain';
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile.fromData(bytes, name: filename, mimeType: mime)],
+          subject: subject,
+        ),
+      );
+    } catch (_) {
+      if (kIsWeb) {
+        await Clipboard.setData(ClipboardData(text: content));
+      } else {
+        rethrow;
+      }
+    }
   }
 
   static Future<void> shareEncryptedBackup({
@@ -160,7 +167,7 @@ class BackupService {
     await shareTextFile(
       filename: 'easy_pocket_backup_$stamp.epb',
       content: encrypted,
-      subject: 'Respaldo cifrado Easy Pocket ($stamp)',
+      subject: 'Respaldo Easy Pocket ($stamp)',
     );
   }
 }

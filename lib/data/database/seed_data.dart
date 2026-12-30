@@ -23,6 +23,23 @@ class AppData {
   final bool pinEnabled;
   final String customRatesUrl;
   final AppThemeMode themeMode;
+
+  // Optional session info (user can continue without an account)
+  final String authProvider; // '' | 'google' | 'email' | 'phone' | 'guest'
+  final String userLabel;
+
+  // Android notification reader preferences
+  final bool notifEnabled;
+  final String notifMode; // 'ask' | 'auto'
+  final Map<String, bool> notifApps;
+
+  // Smart spending alert preferences
+  final bool alertsEnabled;
+  final int alertThresholdPct; // 70 | 80 | 90
+  final bool alertOnBudget;
+  final bool alertOutOfBudget;
+  final bool alertOnPace;
+
   final List<Account> accounts;
   final List<FinanceCategory> categories;
   final List<MoneyTransaction> transactions;
@@ -36,7 +53,7 @@ class AppData {
   final List<String> calcHistory;
 
   const AppData({
-    this.schemaVersion = 1,
+    this.schemaVersion = 2,
     required this.rates,
     required this.rateHistory,
     this.displayCurrency = CurrencyCode.usd,
@@ -46,7 +63,27 @@ class AppData {
     this.biometricEnabled = false,
     this.pinEnabled = false,
     this.customRatesUrl = '',
-    this.themeMode = AppThemeMode.system,
+    this.themeMode = AppThemeMode.dark,
+    this.authProvider = '',
+    this.userLabel = '',
+    this.notifEnabled = false,
+    this.notifMode = 'ask',
+    this.notifApps = const {
+      '0134': true,
+      '0105': true,
+      '0102': true,
+      '0108': true,
+      '0191': true,
+      'binance': true,
+      'zinli': true,
+      'zelle': true,
+      'paypal': true,
+    },
+    this.alertsEnabled = true,
+    this.alertThresholdPct = 80,
+    this.alertOnBudget = true,
+    this.alertOutOfBudget = true,
+    this.alertOnPace = true,
     required this.accounts,
     required this.categories,
     required this.transactions,
@@ -71,6 +108,16 @@ class AppData {
     bool? pinEnabled,
     String? customRatesUrl,
     AppThemeMode? themeMode,
+    String? authProvider,
+    String? userLabel,
+    bool? notifEnabled,
+    String? notifMode,
+    Map<String, bool>? notifApps,
+    bool? alertsEnabled,
+    int? alertThresholdPct,
+    bool? alertOnBudget,
+    bool? alertOutOfBudget,
+    bool? alertOnPace,
     List<Account>? accounts,
     List<FinanceCategory>? categories,
     List<MoneyTransaction>? transactions,
@@ -95,6 +142,16 @@ class AppData {
       pinEnabled: pinEnabled ?? this.pinEnabled,
       customRatesUrl: customRatesUrl ?? this.customRatesUrl,
       themeMode: themeMode ?? this.themeMode,
+      authProvider: authProvider ?? this.authProvider,
+      userLabel: userLabel ?? this.userLabel,
+      notifEnabled: notifEnabled ?? this.notifEnabled,
+      notifMode: notifMode ?? this.notifMode,
+      notifApps: notifApps ?? this.notifApps,
+      alertsEnabled: alertsEnabled ?? this.alertsEnabled,
+      alertThresholdPct: alertThresholdPct ?? this.alertThresholdPct,
+      alertOnBudget: alertOnBudget ?? this.alertOnBudget,
+      alertOutOfBudget: alertOutOfBudget ?? this.alertOutOfBudget,
+      alertOnPace: alertOnPace ?? this.alertOnPace,
       accounts: accounts ?? this.accounts,
       categories: categories ?? this.categories,
       transactions: transactions ?? this.transactions,
@@ -121,6 +178,16 @@ class AppData {
         'pinEnabled': pinEnabled,
         'customRatesUrl': customRatesUrl,
         'themeMode': themeMode.name,
+        'authProvider': authProvider,
+        'userLabel': userLabel,
+        'notifEnabled': notifEnabled,
+        'notifMode': notifMode,
+        'notifApps': notifApps,
+        'alertsEnabled': alertsEnabled,
+        'alertThresholdPct': alertThresholdPct,
+        'alertOnBudget': alertOnBudget,
+        'alertOutOfBudget': alertOutOfBudget,
+        'alertOnPace': alertOnPace,
         'accounts': accounts.map((e) => e.toJson()).toList(),
         'categories': categories.map((e) => e.toJson()).toList(),
         'transactions': transactions.map((e) => e.toJson()).toList(),
@@ -134,178 +201,117 @@ class AppData {
         'calcHistory': calcHistory,
       };
 
-  factory AppData.fromJson(Map<String, dynamic> json) => AppData(
-        schemaVersion: (json['schemaVersion'] as int?) ?? 1,
-        rates: RateSnapshot.fromJson(json['rates'] as Map<String, dynamic>),
-        rateHistory: (json['rateHistory'] as List<dynamic>? ?? [])
-            .map((e) => RateHistoryPoint.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        displayCurrency: CurrencyCode.fromString(
-          (json['displayCurrency'] as String?) ?? 'usd',
-        ),
-        defaultRateSource: RateSource.fromString(
-          (json['defaultRateSource'] as String?) ?? 'bcvUsd',
-        ),
-        hideBalances: (json['hideBalances'] as bool?) ?? false,
-        showAdBanner: (json['showAdBanner'] as bool?) ?? false,
-        biometricEnabled: (json['biometricEnabled'] as bool?) ?? false,
-        pinEnabled: (json['pinEnabled'] as bool?) ?? false,
-        customRatesUrl: (json['customRatesUrl'] as String?) ?? '',
-        themeMode: AppThemeMode.fromString(
-          (json['themeMode'] as String?) ?? 'system',
-        ),
-        accounts: (json['accounts'] as List<dynamic>? ?? [])
-            .map((e) => Account.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        categories: (json['categories'] as List<dynamic>? ?? [])
-            .map((e) => FinanceCategory.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        transactions: (json['transactions'] as List<dynamic>? ?? [])
-            .map((e) => MoneyTransaction.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        budgets: (json['budgets'] as List<dynamic>? ?? [])
-            .map((e) => Budget.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        goals: (json['goals'] as List<dynamic>? ?? [])
-            .map((e) => SavingsGoal.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        recurring: (json['recurring'] as List<dynamic>? ?? [])
-            .map((e) => RecurringItem.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        casheaPlans: (json['casheaPlans'] as List<dynamic>? ?? [])
-            .map((e) => CasheaPlan.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        debts: (json['debts'] as List<dynamic>? ?? [])
-            .map((e) => DebtItem.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        shoppingList: (json['shoppingList'] as List<dynamic>? ?? [])
-            .map((e) => ShoppingItem.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        sharedGroups: (json['sharedGroups'] as List<dynamic>? ?? [])
-            .map((e) => SharedGroup.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        calcHistory: (json['calcHistory'] as List<dynamic>? ?? [])
-            .map((e) => e as String)
-            .toList(),
-      );
+  factory AppData.fromJson(Map<String, dynamic> json) {
+    final rawNotifApps = json['notifApps'] as Map<String, dynamic>?;
+    return AppData(
+      schemaVersion: (json['schemaVersion'] as int?) ?? 2,
+      rates: RateSnapshot.fromJson(json['rates'] as Map<String, dynamic>),
+      rateHistory: (json['rateHistory'] as List<dynamic>? ?? [])
+          .map((e) => RateHistoryPoint.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      displayCurrency: CurrencyCode.fromString(
+        (json['displayCurrency'] as String?) ?? 'usd',
+      ),
+      defaultRateSource: RateSource.fromString(
+        (json['defaultRateSource'] as String?) ?? 'bcvUsd',
+      ),
+      hideBalances: (json['hideBalances'] as bool?) ?? false,
+      showAdBanner: (json['showAdBanner'] as bool?) ?? false,
+      biometricEnabled: (json['biometricEnabled'] as bool?) ?? false,
+      pinEnabled: (json['pinEnabled'] as bool?) ?? false,
+      customRatesUrl: (json['customRatesUrl'] as String?) ?? '',
+      themeMode: AppThemeMode.fromString(
+        (json['themeMode'] as String?) ?? 'dark',
+      ),
+      authProvider: (json['authProvider'] as String?) ?? '',
+      userLabel: (json['userLabel'] as String?) ?? '',
+      notifEnabled: (json['notifEnabled'] as bool?) ?? false,
+      notifMode: (json['notifMode'] as String?) ?? 'ask',
+      notifApps: rawNotifApps != null
+          ? rawNotifApps.map((k, v) => MapEntry(k, v == true))
+          : const {
+              '0134': true,
+              '0105': true,
+              '0102': true,
+              '0108': true,
+              '0191': true,
+              'binance': true,
+              'zinli': true,
+              'zelle': true,
+              'paypal': true,
+            },
+      alertsEnabled: (json['alertsEnabled'] as bool?) ?? true,
+      alertThresholdPct: (json['alertThresholdPct'] as int?) ?? 80,
+      alertOnBudget: (json['alertOnBudget'] as bool?) ?? true,
+      alertOutOfBudget: (json['alertOutOfBudget'] as bool?) ?? true,
+      alertOnPace: (json['alertOnPace'] as bool?) ?? true,
+      accounts: (json['accounts'] as List<dynamic>? ?? [])
+          .map((e) => Account.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      categories: (json['categories'] as List<dynamic>? ?? [])
+          .map((e) => FinanceCategory.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      transactions: (json['transactions'] as List<dynamic>? ?? [])
+          .map((e) => MoneyTransaction.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      budgets: (json['budgets'] as List<dynamic>? ?? [])
+          .map((e) => Budget.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      goals: (json['goals'] as List<dynamic>? ?? [])
+          .map((e) => SavingsGoal.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      recurring: (json['recurring'] as List<dynamic>? ?? [])
+          .map((e) => RecurringItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      casheaPlans: (json['casheaPlans'] as List<dynamic>? ?? [])
+          .map((e) => CasheaPlan.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      debts: (json['debts'] as List<dynamic>? ?? [])
+          .map((e) => DebtItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      shoppingList: (json['shoppingList'] as List<dynamic>? ?? [])
+          .map((e) => ShoppingItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      sharedGroups: (json['sharedGroups'] as List<dynamic>? ?? [])
+          .map((e) => SharedGroup.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      calcHistory: (json['calcHistory'] as List<dynamic>? ?? [])
+          .map((e) => e as String)
+          .toList(),
+    );
+  }
 }
 
 class SeedData {
   static List<FinanceCategory> defaultCategories() => const [
-        FinanceCategory(
-          id: 'cat_market',
-          name: 'Mercado',
-          iconKey: 'market',
-          colorValue: 0xFF16A34A,
-        ),
-        FinanceCategory(
-          id: 'cat_food',
-          name: 'Comida',
-          iconKey: 'food',
-          colorValue: 0xFFEA580C,
-        ),
-        FinanceCategory(
-          id: 'cat_transport',
-          name: 'Transporte',
-          iconKey: 'transport',
-          colorValue: 0xFF2563EB,
-        ),
-        FinanceCategory(
-          id: 'cat_health',
-          name: 'Salud',
-          iconKey: 'health',
-          colorValue: 0xFFDC2626,
-        ),
-        FinanceCategory(
-          id: 'cat_home',
-          name: 'Hogar',
-          iconKey: 'home',
-          colorValue: 0xFF7C3AED,
-        ),
-        FinanceCategory(
-          id: 'cat_services',
-          name: 'Servicios',
-          iconKey: 'services',
-          colorValue: 0xFFD97706,
-        ),
-        FinanceCategory(
-          id: 'cat_internet',
-          name: 'Internet / Móvil',
-          iconKey: 'internet',
-          colorValue: 0xFF0891B2,
-        ),
-        FinanceCategory(
-          id: 'cat_cashea',
-          name: 'Cuotas Cashea',
-          iconKey: 'cashea',
-          colorValue: 0xFFCA8A04,
-        ),
-        FinanceCategory(
-          id: 'cat_fun',
-          name: 'Salidas / Ocio',
-          iconKey: 'fun',
-          colorValue: 0xFFDB2777,
-        ),
-        FinanceCategory(
-          id: 'cat_edu',
-          name: 'Educación',
-          iconKey: 'edu',
-          colorValue: 0xFF4F46E5,
-        ),
-        FinanceCategory(
-          id: 'cat_clothes',
-          name: 'Ropa',
-          iconKey: 'clothes',
-          colorValue: 0xFF0D9488,
-        ),
-        FinanceCategory(
-          id: 'cat_transfer',
-          name: 'Cambio / P2P',
-          iconKey: 'exchange',
-          colorValue: 0xFF64748B,
-        ),
-        FinanceCategory(
-          id: 'cat_salary',
-          name: 'Sueldo / Quincena',
-          iconKey: 'salary',
-          colorValue: 0xFF15803D,
-          isIncome: true,
-        ),
-        FinanceCategory(
-          id: 'cat_freelance',
-          name: 'Freelance',
-          iconKey: 'freelance',
-          colorValue: 0xFF0F766E,
-          isIncome: true,
-        ),
-        FinanceCategory(
-          id: 'cat_remittance',
-          name: 'Remesa / Apoyo',
-          iconKey: 'remittance',
-          colorValue: 0xFF0284C7,
-          isIncome: true,
-        ),
-        FinanceCategory(
-          id: 'cat_other_in',
-          name: 'Otro ingreso',
-          iconKey: 'gift',
-          colorValue: 0xFF059669,
-          isIncome: true,
-        ),
+        FinanceCategory(id: 'cat_market', name: 'Mercado', iconKey: 'market', colorValue: 0xFF22C55E),
+        FinanceCategory(id: 'cat_food', name: 'Comida', iconKey: 'food', colorValue: 0xFFF97316),
+        FinanceCategory(id: 'cat_transport', name: 'Transporte', iconKey: 'transport', colorValue: 0xFF3B82F6),
+        FinanceCategory(id: 'cat_health', name: 'Salud', iconKey: 'health', colorValue: 0xFFEF4444),
+        FinanceCategory(id: 'cat_home', name: 'Hogar', iconKey: 'home', colorValue: 0xFF8B5CF6),
+        FinanceCategory(id: 'cat_services', name: 'Servicios', iconKey: 'services', colorValue: 0xFFEAB308),
+        FinanceCategory(id: 'cat_internet', name: 'Internet', iconKey: 'internet', colorValue: 0xFF06B6D4),
+        FinanceCategory(id: 'cat_fun', name: 'Salidas', iconKey: 'fun', colorValue: 0xFFEC4899),
+        FinanceCategory(id: 'cat_clothes', name: 'Ropa', iconKey: 'clothes', colorValue: 0xFF14B8A6),
+        FinanceCategory(id: 'cat_edu', name: 'Educación', iconKey: 'edu', colorValue: 0xFF6366F1),
+        FinanceCategory(id: 'cat_cashea', name: 'Cuotas', iconKey: 'cashea', colorValue: 0xFFF59E0B),
+        FinanceCategory(id: 'cat_transfer', name: 'P2P / Cambio', iconKey: 'exchange', colorValue: 0xFF64748B),
+        FinanceCategory(id: 'cat_salary', name: 'Sueldo', iconKey: 'salary', colorValue: 0xFF22C55E, isIncome: true),
+        FinanceCategory(id: 'cat_freelance', name: 'Freelance', iconKey: 'freelance', colorValue: 0xFF14B8A6, isIncome: true),
+        FinanceCategory(id: 'cat_remittance', name: 'Remesa', iconKey: 'remittance', colorValue: 0xFF38BDF8, isIncome: true),
+        FinanceCategory(id: 'cat_other_in', name: 'Otro ingreso', iconKey: 'gift', colorValue: 0xFF10B981, isIncome: true),
       ];
 
-  /// Clean initial dataset with realistic Venezuelan accounts so first launch feels immediately useful.
-  /// All sample rates are clearly tagged as `referencia inicial` until the user syncs live rates.
+  /// Rich, realistic initial dataset mirroring the approved Easy Pocket prototype.
   static AppData createInitial({DateTime? now}) {
     final t = now ?? DateTime.now();
-    // Reference snapshot; user taps "Actualizar" to pull live ve.dolarapi.com rates.
     final rates = RateSnapshot(
       bcvUsd: 950.05,
       bcvEur: 1013.56,
       usdtP2p: 1106.59,
       manualRate: 980.00,
       updatedAt: t,
-      sourceLabel: 'referencia inicial (toca actualizar)',
+      sourceLabel: 'BCV · referencia',
     );
 
     final history = <RateHistoryPoint>[];
@@ -315,56 +321,138 @@ class SeedData {
           '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
       final factor = 1 - (i * 0.0065);
       final p2pFactor = 1 - (i * 0.0085);
-      history.add(
-        RateHistoryPoint(
-          date: label,
-          bcvUsd: double.parse((rates.bcvUsd * factor).toStringAsFixed(2)),
-          bcvEur: double.parse((rates.bcvEur * factor).toStringAsFixed(2)),
-          usdtP2p: double.parse((rates.usdtP2p * p2pFactor).toStringAsFixed(2)),
-        ),
-      );
+      history.add(RateHistoryPoint(
+        date: label,
+        bcvUsd: double.parse((rates.bcvUsd * factor).toStringAsFixed(2)),
+        bcvEur: double.parse((rates.bcvEur * factor).toStringAsFixed(2)),
+        usdtP2p: double.parse((rates.usdtP2p * p2pFactor).toStringAsFixed(2)),
+      ));
     }
 
     final accounts = [
       const Account(
         id: 'acc_banesco',
+        brandId: '0134',
         name: 'Banesco',
-        subtitle: 'Cuenta corriente · Pago Móvil',
+        subtitle: 'Corriente · Pago Móvil',
         type: AccountType.bank,
         currency: CurrencyCode.ves,
-        balance: 0,
+        balance: 54620.00,
         colorValue: 0xFF007934,
         iconKey: 'bank',
       ),
       const Account(
+        id: 'acc_mercantil',
+        brandId: '0105',
+        name: 'Mercantil',
+        subtitle: 'Ahorro · Pago Móvil',
+        type: AccountType.bank,
+        currency: CurrencyCode.ves,
+        balance: 18500.00,
+        colorValue: 0xFF003B71,
+        iconKey: 'bank',
+      ),
+      const Account(
+        id: 'acc_binance',
+        brandId: 'binance',
+        name: 'Binance',
+        subtitle: 'USDT · P2P',
+        type: AccountType.crypto,
+        currency: CurrencyCode.usdt,
+        balance: 420.50,
+        colorValue: 0xFF181A20,
+        iconKey: 'crypto',
+      ),
+      const Account(
+        id: 'acc_zelle',
+        brandId: 'zelle',
+        name: 'Zelle',
+        subtitle: 'Cuenta USD',
+        type: AccountType.international,
+        currency: CurrencyCode.usd,
+        balance: 280.00,
+        colorValue: 0xFF6D1ED4,
+        iconKey: 'wallet',
+      ),
+      const Account(
+        id: 'acc_zinli',
+        brandId: 'zinli',
+        name: 'Zinli',
+        subtitle: 'Tarjeta prepagada',
+        type: AccountType.digitalWallet,
+        currency: CurrencyCode.usd,
+        balance: 96.88,
+        colorValue: 0xFF6B21A8,
+        iconKey: 'wallet',
+      ),
+      const Account(
         id: 'acc_cash_usd',
+        brandId: 'cash_usd',
         name: 'Efectivo USD',
         subtitle: 'Dólares físicos',
         type: AccountType.cash,
         currency: CurrencyCode.usd,
-        balance: 0,
-        colorValue: 0xFF2E7D32,
+        balance: 180.00,
+        colorValue: 0xFF166534,
         iconKey: 'cash',
       ),
-      const Account(
-        id: 'acc_binance',
-        name: 'Binance USDT',
-        subtitle: 'Fondos P2P',
-        type: AccountType.crypto,
-        currency: CurrencyCode.usdt,
-        balance: 0,
-        colorValue: 0xFFD4A017,
-        iconKey: 'crypto',
+    ];
+
+    final transactions = [
+      MoneyTransaction(
+        id: 'tx_1',
+        type: TxType.expense,
+        title: "Plaza's",
+        note: 'Mercado semanal',
+        accountId: 'acc_banesco',
+        categoryId: 'cat_market',
+        merchantId: 'elplazas',
+        amount: 40377.12,
+        currency: CurrencyCode.ves,
+        rateSource: RateSource.bcvUsd,
+        rateUsed: rates.bcvUsd,
+        date: t.subtract(const Duration(hours: 2)),
       ),
-      const Account(
-        id: 'acc_zinli',
-        name: 'Zinli',
-        subtitle: 'Billetera digital USD',
-        type: AccountType.digitalWallet,
+      MoneyTransaction(
+        id: 'tx_2',
+        type: TxType.expense,
+        title: 'Farmatodo',
+        note: 'Vitaminas y farmacia',
+        accountId: 'acc_zinli',
+        categoryId: 'cat_health',
+        merchantId: 'farmatodo',
+        amount: 15.00,
         currency: CurrencyCode.usd,
-        balance: 0,
-        colorValue: 0xFF6A1B9A,
-        iconKey: 'wallet',
+        rateSource: RateSource.bcvUsd,
+        rateUsed: rates.bcvUsd,
+        date: t.subtract(const Duration(days: 1, hours: 3)),
+      ),
+      MoneyTransaction(
+        id: 'tx_3',
+        type: TxType.expense,
+        title: 'Netflix',
+        note: 'Plan estándar',
+        accountId: 'acc_zinli',
+        categoryId: 'cat_services',
+        merchantId: 'netflix',
+        amount: 7.99,
+        currency: CurrencyCode.usd,
+        rateSource: RateSource.bcvUsd,
+        rateUsed: rates.bcvUsd,
+        date: t.subtract(const Duration(days: 2)),
+      ),
+      MoneyTransaction(
+        id: 'tx_4',
+        type: TxType.income,
+        title: 'Pago cliente freelance',
+        note: 'Diseño web',
+        accountId: 'acc_binance',
+        categoryId: 'cat_freelance',
+        amount: 240.00,
+        currency: CurrencyCode.usdt,
+        rateSource: RateSource.usdtP2p,
+        rateUsed: rates.usdtP2p,
+        date: t.subtract(const Duration(days: 3)),
       ),
     ];
 
@@ -379,11 +467,148 @@ class SeedData {
       ),
       const Budget(
         id: 'bud_food',
-        name: 'Comida y café',
+        name: 'Comida',
         categoryId: 'cat_food',
         limitAmount: 60,
         currency: CurrencyCode.usd,
         period: BudgetPeriod.biweekly,
+      ),
+      const Budget(
+        id: 'bud_services',
+        name: 'Servicios',
+        categoryId: 'cat_services',
+        limitAmount: 45,
+        currency: CurrencyCode.usd,
+        period: BudgetPeriod.monthly,
+      ),
+    ];
+
+    final casheaPlans = [
+      CasheaPlan(
+        id: 'bnpl_cashea_1',
+        platform: 'cashea',
+        merchant: 'Traki',
+        totalUsd: 120.00,
+        initialPercent: 50,
+        installmentCount: 3,
+        intervalDays: 14,
+        purchaseDate: t.subtract(const Duration(days: 10)),
+        rateSource: RateSource.bcvUsd,
+        installments: CasheaPlan.generateSchedule(
+          totalUsd: 120.00,
+          initialPercent: 50,
+          installmentCount: 3,
+          intervalDays: 14,
+          purchaseDate: t.subtract(const Duration(days: 10)),
+        ),
+      ),
+      CasheaPlan(
+        id: 'bnpl_krece_1',
+        platform: 'krece',
+        merchant: 'Celular Android',
+        totalUsd: 150.00,
+        initialPercent: 50,
+        installmentCount: 3,
+        intervalDays: 14,
+        purchaseDate: t.subtract(const Duration(days: 12)),
+        rateSource: RateSource.bcvUsd,
+        installments: CasheaPlan.generateSchedule(
+          totalUsd: 150.00,
+          initialPercent: 50,
+          installmentCount: 3,
+          intervalDays: 14,
+          purchaseDate: t.subtract(const Duration(days: 12)),
+        ),
+      ),
+      CasheaPlan(
+        id: 'bnpl_ubii_1',
+        platform: 'ubii',
+        merchant: 'Multimax',
+        totalUsd: 80.00,
+        initialPercent: 40,
+        installmentCount: 3,
+        intervalDays: 14,
+        purchaseDate: t.subtract(const Duration(days: 5)),
+        rateSource: RateSource.bcvUsd,
+        installments: CasheaPlan.generateSchedule(
+          totalUsd: 80.00,
+          initialPercent: 40,
+          installmentCount: 3,
+          intervalDays: 14,
+          purchaseDate: t.subtract(const Duration(days: 5)),
+        ),
+      ),
+    ];
+
+    final goals = [
+      SavingsGoal(
+        id: 'goal_1',
+        name: 'Fondo de emergencia',
+        targetAmount: 1000,
+        savedAmount: 360,
+        currency: CurrencyCode.usd,
+        colorValue: 0xFF6D4AFF,
+        targetDate: t.add(const Duration(days: 120)),
+      ),
+      SavingsGoal(
+        id: 'goal_2',
+        name: 'Cambio de batería',
+        targetAmount: 180,
+        savedAmount: 95,
+        currency: CurrencyCode.usd,
+        colorValue: 0xFF22C55E,
+        targetDate: t.add(const Duration(days: 45)),
+      ),
+    ];
+
+    final recurring = [
+      RecurringItem(
+        id: 'rec_1',
+        title: 'Fibex',
+        amount: 25.00,
+        currency: CurrencyCode.usd,
+        accountId: 'acc_banesco',
+        categoryId: 'cat_internet',
+        intervalDays: 30,
+        nextDueDate: t.add(const Duration(days: 6)),
+      ),
+      RecurringItem(
+        id: 'rec_2',
+        title: 'Netflix',
+        amount: 7.99,
+        currency: CurrencyCode.usd,
+        accountId: 'acc_zinli',
+        categoryId: 'cat_services',
+        intervalDays: 30,
+        nextDueDate: t.add(const Duration(days: 28)),
+      ),
+      RecurringItem(
+        id: 'rec_3',
+        title: 'Spotify',
+        amount: 5.99,
+        currency: CurrencyCode.usd,
+        accountId: 'acc_zinli',
+        categoryId: 'cat_services',
+        intervalDays: 30,
+        nextDueDate: t.add(const Duration(days: 14)),
+      ),
+    ];
+
+    final shopping = [
+      const ShoppingItem(id: 'sh_1', name: 'Harina PAN', quantity: 2, unitPrice: 1.35, currency: CurrencyCode.usd),
+      const ShoppingItem(id: 'sh_2', name: 'Pollo entero', quantity: 1, unitPrice: 6.50, currency: CurrencyCode.usd),
+      const ShoppingItem(id: 'sh_3', name: 'Cartón de huevos', quantity: 1, unitPrice: 4.80, currency: CurrencyCode.usd, checked: true),
+    ];
+
+    final debts = [
+      DebtItem(
+        id: 'd_1',
+        person: 'Carlos Méndez',
+        description: 'Préstamo almuerzo',
+        kind: DebtKind.owedToMe,
+        totalAmount: 20,
+        currency: CurrencyCode.usd,
+        createdAt: t.subtract(const Duration(days: 4)),
       ),
     ];
 
@@ -392,13 +617,13 @@ class SeedData {
       rateHistory: history,
       accounts: accounts,
       categories: defaultCategories(),
-      transactions: const [],
+      transactions: transactions,
       budgets: budgets,
-      goals: const [],
-      recurring: const [],
-      casheaPlans: const [],
-      debts: const [],
-      shoppingList: const [],
+      goals: goals,
+      recurring: recurring,
+      casheaPlans: casheaPlans,
+      debts: debts,
+      shoppingList: shopping,
       sharedGroups: const [],
     );
   }

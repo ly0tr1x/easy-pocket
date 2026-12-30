@@ -183,3 +183,56 @@ class RatePill extends StatelessWidget {
     );
   }
 }
+
+IconData categoryIconData(String key) => switch (key) {
+      'market' => Icons.shopping_cart_rounded,
+      'food' => Icons.restaurant_rounded,
+      'transport' => Icons.directions_car_rounded,
+      'health' => Icons.favorite_rounded,
+      'home' => Icons.home_rounded,
+      'services' => Icons.bolt_rounded,
+      'internet' => Icons.wifi_rounded,
+      'cashea' => Icons.credit_score_rounded,
+      'fun' => Icons.celebration_rounded,
+      'edu' => Icons.school_rounded,
+      'clothes' => Icons.checkroom_rounded,
+      'exchange' => Icons.swap_horiz_rounded,
+      'salary' => Icons.payments_rounded,
+      'freelance' => Icons.laptop_mac_rounded,
+      'remittance' => Icons.public_rounded,
+      'gift' => Icons.card_giftcard_rounded,
+      _ => Icons.category_rounded,
+    };
+
+class CategoryIconBox extends StatelessWidget {
+  final String iconKey;
+  final Color color;
+  final double size;
+
+  const CategoryIconBox({
+    super.key,
+    required this.iconKey,
+    required this.color,
+    this.size = 40,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(size * 0.3),
+        border: Border.all(color: color.withValues(alpha: 0.25)),
+      ),
+      child: Icon(
+        categoryIconData(iconKey),
+        color: color,
+        size: size * 0.5,
+      ),
+    );
+  }
+}
+

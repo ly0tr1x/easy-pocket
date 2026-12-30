@@ -9,6 +9,7 @@ class Account {
   final double balance;
   final int colorValue;
   final String iconKey;
+  final String? brandId;
   final bool includeInTotal;
 
   const Account({
@@ -20,6 +21,7 @@ class Account {
     required this.balance,
     required this.colorValue,
     required this.iconKey,
+    this.brandId,
     this.includeInTotal = true,
   });
 
@@ -32,6 +34,7 @@ class Account {
     double? balance,
     int? colorValue,
     String? iconKey,
+    String? brandId,
     bool? includeInTotal,
   }) {
     return Account(
@@ -43,6 +46,7 @@ class Account {
       balance: balance ?? this.balance,
       colorValue: colorValue ?? this.colorValue,
       iconKey: iconKey ?? this.iconKey,
+      brandId: brandId ?? this.brandId,
       includeInTotal: includeInTotal ?? this.includeInTotal,
     );
   }
@@ -56,6 +60,7 @@ class Account {
         'balance': balance,
         'colorValue': colorValue,
         'iconKey': iconKey,
+        'brandId': brandId,
         'includeInTotal': includeInTotal,
       };
 
@@ -68,6 +73,7 @@ class Account {
         balance: (json['balance'] as num).toDouble(),
         colorValue: json['colorValue'] as int,
         iconKey: (json['iconKey'] as String?) ?? 'wallet',
+        brandId: json['brandId'] as String?,
         includeInTotal: (json['includeInTotal'] as bool?) ?? true,
       );
 }

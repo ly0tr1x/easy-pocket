@@ -68,6 +68,7 @@ class CasheaPlan {
   final int intervalDays; // Cashea default = 14 days
   final DateTime purchaseDate;
   final RateSource rateSource;
+  final String platform; // 'cashea' | 'krece' | 'ubii'
   final List<CasheaInstallment> installments;
 
   const CasheaPlan({
@@ -79,8 +80,15 @@ class CasheaPlan {
     this.intervalDays = 14,
     required this.purchaseDate,
     this.rateSource = RateSource.bcvUsd,
+    this.platform = 'cashea',
     required this.installments,
   });
+
+  String get platformLabel => switch (platform) {
+        'krece' => 'Krece',
+        'ubii' => 'Ubii',
+        _ => 'Cashea',
+      };
 
   double get remainingUsd => installments
       .where((i) => !i.paid)
@@ -150,6 +158,7 @@ class CasheaPlan {
     int? intervalDays,
     DateTime? purchaseDate,
     RateSource? rateSource,
+    String? platform,
     List<CasheaInstallment>? installments,
   }) {
     return CasheaPlan(
@@ -161,6 +170,7 @@ class CasheaPlan {
       intervalDays: intervalDays ?? this.intervalDays,
       purchaseDate: purchaseDate ?? this.purchaseDate,
       rateSource: rateSource ?? this.rateSource,
+      platform: platform ?? this.platform,
       installments: installments ?? this.installments,
     );
   }
@@ -174,6 +184,7 @@ class CasheaPlan {
         'intervalDays': intervalDays,
         'purchaseDate': purchaseDate.toIso8601String(),
         'rateSource': rateSource.name,
+        'platform': platform,
         'installments': installments.map((e) => e.toJson()).toList(),
       };
 
@@ -188,6 +199,7 @@ class CasheaPlan {
         rateSource: RateSource.fromString(
           (json['rateSource'] as String?) ?? 'bcvUsd',
         ),
+        platform: (json['platform'] as String?) ?? 'cashea',
         installments: (json['installments'] as List<dynamic>)
             .map((e) => CasheaInstallment.fromJson(e as Map<String, dynamic>))
             .toList(),

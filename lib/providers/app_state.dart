@@ -82,6 +82,42 @@ class AppStateNotifier extends Notifier<AppData> {
   Future<void> setPinEnabled(bool enabled) =>
       _commit(state.copyWith(pinEnabled: enabled));
 
+  Future<void> setAuthSession({
+    required String provider,
+    required String label,
+  }) =>
+      _commit(state.copyWith(authProvider: provider, userLabel: label));
+
+  Future<void> signOut() =>
+      _commit(state.copyWith(authProvider: '', userLabel: ''));
+
+  Future<void> setNotifEnabled(bool enabled) =>
+      _commit(state.copyWith(notifEnabled: enabled));
+
+  Future<void> setNotifMode(String mode) =>
+      _commit(state.copyWith(notifMode: mode));
+
+  Future<void> toggleNotifApp(String brandId, bool enabled) {
+    final next = Map<String, bool>.from(state.notifApps);
+    next[brandId] = enabled;
+    return _commit(state.copyWith(notifApps: next));
+  }
+
+  Future<void> setAlertsEnabled(bool enabled) =>
+      _commit(state.copyWith(alertsEnabled: enabled));
+
+  Future<void> setAlertThresholdPct(int pct) =>
+      _commit(state.copyWith(alertThresholdPct: pct));
+
+  Future<void> setAlertOnBudget(bool v) =>
+      _commit(state.copyWith(alertOnBudget: v));
+
+  Future<void> setAlertOutOfBudget(bool v) =>
+      _commit(state.copyWith(alertOutOfBudget: v));
+
+  Future<void> setAlertOnPace(bool v) =>
+      _commit(state.copyWith(alertOnPace: v));
+
   // --- Exchange rates ---
 
   Future<String> refreshRates() async {
@@ -301,7 +337,7 @@ class AppStateNotifier extends Notifier<AppData> {
         final tx = MoneyTransaction(
           id: _uuid.v4(),
           type: TxType.expense,
-          title: 'Inicial Cashea · ${plan.merchant}',
+          title: 'Inicial ${plan.platformLabel} · ${plan.merchant}',
           note: 'Compra total \$${plan.totalUsd.toStringAsFixed(2)}',
           accountId: initialAccountId,
           categoryId: 'cat_cashea',
@@ -356,7 +392,7 @@ class AppStateNotifier extends Notifier<AppData> {
     final tx = MoneyTransaction(
       id: _uuid.v4(),
       type: TxType.expense,
-      title: '${target!.label} Cashea · ${plan.merchant}',
+      title: '${target!.label} ${plan.platformLabel} · ${plan.merchant}',
       note: 'Equivalente \$${target!.amountUsd.toStringAsFixed(2)} a Bs. ${rate.toStringAsFixed(2)}',
       accountId: accountId,
       categoryId: 'cat_cashea',

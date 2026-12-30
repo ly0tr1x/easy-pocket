@@ -60,6 +60,14 @@ class Formatters {
   }
 }
 
+class MoneyFormat {
+  static String format(double amount, CurrencyCode currency, {bool hidden = false, bool showSign = false}) =>
+      Formatters.money(amount, currency, hidden: hidden, showSign: showSign);
+  static String shortDate(DateTime date) => Formatters.shortDate(date);
+  static String fullDate(DateTime date) => Formatters.fullDate(date);
+  static String rate(double value) => Formatters.rate(value);
+}
+
 class _ExprParser {
   final String input;
   int pos = 0;

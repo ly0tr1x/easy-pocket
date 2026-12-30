@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/utils/formatters.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/utils/alerts_engine.dart';
 import '../../providers/app_state.dart';
+import '../settings/settings_screen.dart';
+import '../stats/stats_screen.dart';
 import 'debts_screen.dart';
 import 'devaluation_screen.dart';
 import 'rate_calculator_screen.dart';
@@ -10,98 +13,168 @@ import 'shared_expenses_screen.dart';
 import 'shopping_list_screen.dart';
 
 class ToolsScreen extends ConsumerWidget {
-  const ToolsScreen({super.key});
+  final void Function(SpendingAlert alert)? onTestAlert;
+
+  const ToolsScreen({super.key, this.onTestAlert});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final data = ref.watch(appStateProvider);
-    final items = [
-      _ToolEntry(
-        icon: Icons.calculate_rounded,
-        color: const Color(0xFF0F766E),
-        title: 'Calculadora de tasas',
-        subtitle:
-            'BCV ${Formatters.rate(data.rates.bcvUsd)} · USDT ${Formatters.rate(data.rates.usdtP2p)} · WhatsApp',
-        builder: (_) => const RateCalculatorScreen(),
-      ),
-      _ToolEntry(
-        icon: Icons.show_chart_rounded,
-        color: const Color(0xFFDC2626),
-        title: 'Monitor de devaluación (Bs.)',
-        subtitle: 'Pérdida de poder adquisitivo y curva BCV vs. USDT',
-        builder: (_) => const DevaluationScreen(),
-      ),
-      _ToolEntry(
-        icon: Icons.handshake_outlined,
-        color: const Color(0xFF2563EB),
-        title: 'Deudas ("Me deben / Debo")',
-        subtitle:
-            '${data.debts.where((d) => !d.isSettled).length} pendiente(s) con abonos parciales',
-        builder: (_) => const DebtsScreen(),
-      ),
-      _ToolEntry(
-        icon: Icons.shopping_basket_outlined,
-        color: const Color(0xFFD97706),
-        title: 'Lista de mercado',
-        subtitle:
-            '${data.shoppingList.length} ítem(s) en Bs. y USD listos para registrar',
-        builder: (_) => const ShoppingListScreen(),
-      ),
-      _ToolEntry(
-        icon: Icons.groups_rounded,
-        color: const Color(0xFF7C3AED),
-        title: 'Gastos compartidos',
-        subtitle:
-            '${data.sharedGroups.length} grupo(s) · sin cuenta ni servidor',
-        builder: (_) => const SharedExpensesScreen(),
-      ),
-    ];
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Herramientas')),
-      body: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
-        itemCount: items.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 10),
-        itemBuilder: (_, idx) {
-          final e = items[idx];
-          return Card(
-            child: ListTile(
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              leading: CircleAvatar(
-                backgroundColor: e.color.withValues(alpha: 0.14),
-                child: Icon(e.icon, color: e.color),
-              ),
-              title: Text(
-                e.title,
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              subtitle: Text(e.subtitle, style: const TextStyle(fontSize: 12)),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: e.builder),
+    return SafeArea(
+      bottom: false,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 118),
+        children: [
+          Text('Herramientas', style: TextStyle(fontSize: 13, color: EpColors.muted(context))),
+          Text(
+            'Más',
+            style: TextStyle(
+              fontSize: 25,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.8,
+              color: EpColors.text(context),
+            ),
+          ),
+          const SizedBox(height: 16),
+          _MenuTile(
+            icon: Icons.bar_chart_rounded,
+            color: EpColors.violet,
+            title: 'Estadísticas y consejos',
+            subtitle: 'Gráficos, alertas y recomendaciones',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const StatsScreen()),
+            ),
+          ),
+          _MenuTile(
+            icon: Icons.calculate_rounded,
+            color: EpColors.green,
+            title: 'Calculadora de tasas',
+            subtitle: 'BCV ${data.rates.bcvUsd.toStringAsFixed(2)} · USDT ${data.rates.usdtP2p.toStringAsFixed(2)}',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const RateCalculatorScreen()),
+            ),
+          ),
+          _MenuTile(
+            icon: Icons.trending_down_rounded,
+            color: EpColors.amber,
+            title: 'Devaluación en bolívares',
+            subtitle: 'Impacto en tu saldo actual',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const DevaluationScreen()),
+            ),
+          ),
+          _MenuTile(
+            icon: Icons.shopping_cart_outlined,
+            color: EpColors.blue,
+            title: 'Lista de mercado',
+            subtitle: '${data.shoppingList.length} productos · pasa a gasto en 1 toque',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const ShoppingListScreen()),
+            ),
+          ),
+          _MenuTile(
+            icon: Icons.handshake_outlined,
+            color: const Color(0xFFEC4899),
+            title: 'Deudas y préstamos',
+            subtitle: 'Lo que te deben y lo que debes',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const DebtsScreen()),
+            ),
+          ),
+          _MenuTile(
+            icon: Icons.groups_rounded,
+            color: const Color(0xFF14B8A6),
+            title: 'Gastos compartidos',
+            subtitle: 'Divide salidas entre amigos',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const SharedExpensesScreen()),
+            ),
+          ),
+          const SizedBox(height: 8),
+          _MenuTile(
+            icon: Icons.settings_rounded,
+            color: EpColors.muted(context),
+            title: 'Configuración',
+            subtitle: 'Tema, alertas, notificaciones bancarias y CSV',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => SettingsScreen(onTestAlert: onTestAlert),
               ),
             ),
-          );
-        },
+          ),
+        ],
       ),
     );
   }
 }
 
-class _ToolEntry {
+class _MenuTile extends StatelessWidget {
   final IconData icon;
   final Color color;
   final String title;
   final String subtitle;
-  final WidgetBuilder builder;
+  final VoidCallback onTap;
 
-  const _ToolEntry({
+  const _MenuTile({
     required this.icon,
     required this.color,
     required this.title,
     required this.subtitle,
-    required this.builder,
+    required this.onTap,
   });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: EpColors.card(context),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: EpColors.line(context)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(icon, color: color, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                        color: EpColors.text(context),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: TextStyle(fontSize: 12, color: EpColors.muted(context)),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, color: EpColors.muted(context)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

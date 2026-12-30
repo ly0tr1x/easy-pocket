@@ -2,528 +2,1143 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
-import '../core/constants/venezuela_presets.dart';
+import '../core/constants/brand_catalog.dart';
+import '../core/theme/app_theme.dart';
+import '../core/utils/alerts_engine.dart';
 import '../core/utils/currency_math.dart';
 import '../core/utils/formatters.dart';
+import '../data/models/account.dart';
 import '../data/models/enums.dart';
 import '../data/models/transaction.dart';
 import '../providers/app_state.dart';
-import 'arithmetic_keypad.dart';
+import 'brand_logo.dart';
+import 'common_widgets.dart';
+import 'voice_sheet.dart';
 
-Future<void> showTransactionSheet(BuildContext context) {
-  return showModalBottomSheet(
+const _uuid = Uuid();
+
+Future<void> showTransactionSheet(
+  BuildContext context, {
+  TxType initialType = TxType.expense,
+  int initialStep = 0,
+  String? preselectedAccountId,
+  String? preselectedCategoryId,
+  String? preselectedMerchantId,
+  double? preselectedAmount,
+  String? preselectedTitle,
+  void Function(SpendingAlert alert)? onAlert,
+}) {
+  return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    showDragHandle: true,
-    builder: (ctx) => const _TransactionSheet(),
+    backgroundColor: Colors.transparent,
+    builder: (ctx) => _TransactionWizardSheet(
+      initialType: initialType,
+      initialStep: initialStep,
+      preselectedAccountId: preselectedAccountId,
+      preselectedCategoryId: preselectedCategoryId,
+      preselectedMerchantId: preselectedMerchantId,
+      preselectedAmount: preselectedAmount,
+      preselectedTitle: preselectedTitle,
+      onAlert: onAlert,
+    ),
   );
 }
 
-class _TransactionSheet extends ConsumerStatefulWidget {
-  const _TransactionSheet();
+class _TransactionWizardSheet extends ConsumerStatefulWidget {
+  final TxType initialType;
+  final int initialStep;
+  final String? preselectedAccountId;
+  final String? preselectedCategoryId;
+  final String? preselectedMerchantId;
+  final double? preselectedAmount;
+  final String? preselectedTitle;
+  final void Function(SpendingAlert alert)? onAlert;
+
+  const _TransactionWizardSheet({
+    required this.initialType,
+    required this.initialStep,
+    this.preselectedAccountId,
+    this.preselectedCategoryId,
+    this.preselectedMerchantId,
+    this.preselectedAmount,
+    this.preselectedTitle,
+    this.onAlert,
+  });
 
   @override
-  ConsumerState<_TransactionSheet> createState() => _TransactionSheetState();
+  ConsumerState<_TransactionWizardSheet> createState() =>
+      _TransactionWizardSheetState();
 }
 
-class _TransactionSheetState extends ConsumerState<_TransactionSheet> {
-  static const _uuid = Uuid();
-  TxType _type = TxType.expense;
-  String _expr = '';
-  late CurrencyCode _currency;
-  late RateSource _rateSource;
-  late String _accountId;
+class _TransactionWizardSheetState
+    extends ConsumerState<_TransactionWizardSheet> {
+  late TxType _type;
+  late int _step; // 0-based
+  String? _accountId;
   String? _toAccountId;
-  String _categoryId = 'cat_market';
+  int _cents = 0;
+  int _receiveCents = 0;
+  String? _categoryId;
+  String? _merchantId;
   final _titleCtrl = TextEditingController();
+  final _noteCtrl = TextEditingController();
   final _feeCtrl = TextEditingController();
-  final _receivedCtrl = TextEditingController();
-  final _manualRateCtrl = TextEditingController();
   bool _applyIgtf = false;
-  bool _showAdvanced = false;
-  bool _mixedPayment = false;
-  String? _secondAccountId;
-  final _firstSplitCtrl = TextEditingController();
-  final _secondSplitCtrl = TextEditingController();
+  bool _showExtras = false;
+  DateTime _date = DateTime.now();
 
   @override
   void initState() {
     super.initState();
+    _type = widget.initialType;
+    _step = widget.initialStep;
     final data = ref.read(appStateProvider);
-    _rateSource = data.defaultRateSource;
-    _currency = data.accounts.isNotEmpty
-        ? data.accounts.first.currency
-        : CurrencyCode.usd;
-    _accountId = data.accounts.isNotEmpty ? data.accounts.first.id : '';
+    _accountId = widget.preselectedAccountId ??
+        (data.accounts.isNotEmpty ? data.accounts.first.id : null);
     if (data.accounts.length > 1) {
-      _toAccountId = data.accounts[1].id;
-      _secondAccountId = data.accounts[1].id;
+      _toAccountId = data.accounts
+          .firstWhere(
+            (a) => a.id != _accountId,
+            orElse: () => data.accounts.first,
+          )
+          .id;
     }
-    _manualRateCtrl.text = data.rates.manualRate.toStringAsFixed(2);
+    _categoryId = widget.preselectedCategoryId ??
+        (_type == TxType.income ? 'cat_freelance' : 'cat_market');
+    _merchantId = widget.preselectedMerchantId;
+    if (widget.preselectedAmount != null && widget.preselectedAmount! > 0) {
+      _cents = (widget.preselectedAmount! * 100).round();
+    }
+    if (widget.preselectedTitle != null) {
+      _titleCtrl.text = widget.preselectedTitle!;
+    }
   }
 
   @override
   void dispose() {
     _titleCtrl.dispose();
+    _noteCtrl.dispose();
     _feeCtrl.dispose();
-    _receivedCtrl.dispose();
-    _manualRateCtrl.dispose();
-    _firstSplitCtrl.dispose();
-    _secondSplitCtrl.dispose();
     super.dispose();
   }
 
-  double get _resolvedAmount => Formatters.evalExpression(_expr) ?? 0;
+  int get _totalSteps => switch (_type) {
+        TxType.expense => 4,
+        TxType.income => 3,
+        TxType.transfer => 2,
+      };
 
-  double _resolvedRate() {
-    final rates = ref.read(appStateProvider).rates;
-    if (_rateSource == RateSource.manual) {
-      return double.tryParse(_manualRateCtrl.text.replaceAll(',', '.')) ??
-          rates.manualRate;
+  Account? _findAccount(List<Account> list, String? id) {
+    if (id == null) return null;
+    for (final a in list) {
+      if (a.id == id) return a;
     }
-    return CurrencyMath.vesPerUnit(rates, _rateSource);
+    return null;
+  }
+
+  void _pushDigit(String d) {
+    setState(() {
+      if (_cents > 99999999) return;
+      if (d == '00') {
+        _cents = (_cents * 100).clamp(0, 9999999999);
+      } else {
+        _cents = (_cents * 10 + int.parse(d)).clamp(0, 9999999999);
+      }
+      _syncP2pReceive();
+    });
+  }
+
+  void _popDigit() {
+    setState(() {
+      _cents = _cents ~/ 10;
+      _syncP2pReceive();
+    });
+  }
+
+  void _syncP2pReceive() {
+    if (_type != TxType.transfer) return;
+    final data = ref.read(appStateProvider);
+    final from = _findAccount(data.accounts, _accountId);
+    final to = _findAccount(data.accounts, _toAccountId);
+    if (from == null || to == null) return;
+    final sendAmt = _cents / 100.0;
+    final rateSrc = (from.currency == CurrencyCode.usdt ||
+            to.currency == CurrencyCode.usdt)
+        ? RateSource.usdtP2p
+        : RateSource.bcvUsd;
+    final recv = CurrencyMath.convert(
+      sendAmt,
+      from.currency,
+      to.currency,
+      data.rates,
+      usdReference: rateSrc,
+    );
+    _receiveCents = (recv * 100).round();
+  }
+
+  void _switchType(TxType next) {
+    setState(() {
+      _type = next;
+      _step = 0;
+      if (next == TxType.income) _categoryId = 'cat_freelance';
+      if (next == TxType.expense) _categoryId = 'cat_market';
+      _syncP2pReceive();
+    });
   }
 
   Future<void> _save() async {
-    final amount = _resolvedAmount;
-    if (amount <= 0 && !_mixedPayment) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Ingresa un monto mayor a 0.')),
-      );
-      return;
-    }
-    if (_accountId.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Crea primero una cuenta.')),
-      );
-      return;
-    }
-
-    final notifier = ref.read(appStateProvider.notifier);
     final data = ref.read(appStateProvider);
-    final rate = _resolvedRate();
-    final fee =
-        double.tryParse(_feeCtrl.text.replaceAll(',', '.').trim()) ?? 0.0;
-    final igtf = _type == TxType.expense
-        ? CurrencyMath.igtfFor(amount, _currency, _applyIgtf)
+    final acc = _findAccount(data.accounts, _accountId);
+    if (acc == null || _cents <= 0) return;
+
+    final amount = _cents / 100.0;
+    final fee = double.tryParse(_feeCtrl.text.replaceAll(',', '.')) ?? 0.0;
+    final igtf = (_applyIgtf && acc.currency == CurrencyCode.usd)
+        ? double.parse((amount * 0.03).toStringAsFixed(2))
         : 0.0;
+    final rateSrc = acc.currency == CurrencyCode.usdt
+        ? RateSource.usdtP2p
+        : data.defaultRateSource;
+    final rateUsed = CurrencyMath.vesPerUnit(data.rates, rateSrc);
 
-    final splits = <PaymentSplit>[];
-    var finalAmount = amount;
-    if (_mixedPayment && _type == TxType.expense && _secondAccountId != null) {
-      final a1 =
-          double.tryParse(_firstSplitCtrl.text.replaceAll(',', '.')) ?? 0.0;
-      final a2 =
-          double.tryParse(_secondSplitCtrl.text.replaceAll(',', '.')) ?? 0.0;
-      final acc1 = notifier.accountById(_accountId);
-      final acc2 = notifier.accountById(_secondAccountId!);
-      if (a1 <= 0 && a2 <= 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Ingresa montos en el pago mixto.')),
-        );
-        return;
-      }
-      if (acc1 != null && a1 > 0) {
-        splits.add(PaymentSplit(
-          accountId: acc1.id,
-          currency: acc1.currency,
-          amount: a1,
-        ));
-      }
-      if (acc2 != null && a2 > 0) {
-        splits.add(PaymentSplit(
-          accountId: acc2.id,
-          currency: acc2.currency,
-          amount: a2,
-        ));
-      }
-      finalAmount = splits.fold<double>(
-        0,
-        (acc, s) =>
-            acc +
-            CurrencyMath.convert(
-              s.amount,
-              s.currency,
-              _currency,
-              data.rates,
-              usdReference: _rateSource,
-            ),
-      );
-    }
-
-    final toAcc = _toAccountId != null ? notifier.accountById(_toAccountId!) : null;
-    final receivedAmt = _type == TxType.transfer
-        ? (double.tryParse(_receivedCtrl.text.replaceAll(',', '.')) ??
-            CurrencyMath.convert(
-              finalAmount,
-              _currency,
-              toAcc?.currency ?? _currency,
-              data.rates,
-              usdReference: _rateSource,
-            ))
-        : null;
-
-    final cat = notifier.categoryById(
-      _type == TxType.transfer ? 'cat_transfer' : _categoryId,
-    );
-    final title = _titleCtrl.text.trim().isEmpty
-        ? (_type == TxType.transfer ? 'Cambio / Transferencia' : cat.name)
-        : _titleCtrl.text.trim();
+    final toAcc = _findAccount(data.accounts, _toAccountId);
+    final catName = data.categories
+        .firstWhere(
+          (c) => c.id == _categoryId,
+          orElse: () => data.categories.first,
+        )
+        .name;
+    final title = _titleCtrl.text.trim().isNotEmpty
+        ? _titleCtrl.text.trim()
+        : (_type == TxType.transfer
+            ? '${acc.name} → ${toAcc?.name ?? ''}'
+            : catName);
 
     final tx = MoneyTransaction(
       id: _uuid.v4(),
       type: _type,
       title: title,
-      accountId: _accountId,
+      note: _noteCtrl.text.trim(),
+      accountId: acc.id,
       toAccountId: _type == TxType.transfer ? _toAccountId : null,
-      receivedAmount: receivedAmt,
+      receivedAmount:
+          _type == TxType.transfer ? (_receiveCents / 100.0) : null,
       receivedCurrency: _type == TxType.transfer ? toAcc?.currency : null,
-      categoryId: _type == TxType.transfer ? 'cat_transfer' : _categoryId,
-      amount: double.parse(finalAmount.toStringAsFixed(2)),
-      currency: _currency,
-      rateSource: _rateSource,
-      rateUsed: rate,
+      categoryId: _type == TxType.transfer ? 'cat_transfer' : (_categoryId ?? 'cat_market'),
+      merchantId: _merchantId,
+      amount: amount,
+      currency: acc.currency,
+      rateSource: rateSrc,
+      rateUsed: rateUsed,
       feeAmount: fee,
       igtfAmount: igtf,
-      date: DateTime.now(),
-      mixedSplits: splits,
+      date: _date,
     );
 
-    await notifier.addTransaction(tx);
+    await ref.read(appStateProvider.notifier).addTransaction(tx);
+
+    // Evaluate spending alert banner after saving an expense
+    if (_type == TxType.expense) {
+      final updated = ref.read(appStateProvider);
+      final alerts = AlertsEngine.evaluate(updated, justAdded: tx);
+      if (alerts.isNotEmpty) {
+        widget.onAlert?.call(alerts.first);
+      }
+    }
+
     if (mounted) Navigator.of(context).pop();
   }
 
   @override
   Widget build(BuildContext context) {
     final data = ref.watch(appStateProvider);
-    final cs = Theme.of(context).colorScheme;
-    final categories = data.categories
-        .where((c) => _type == TxType.income ? c.isIncome : !c.isIncome)
-        .toList();
-    if (_type != TxType.transfer &&
-        categories.every((c) => c.id != _categoryId) &&
-        categories.isNotEmpty) {
-      _categoryId = categories.first.id;
-    }
+    final acc = _findAccount(data.accounts, _accountId);
+    final titleLabel = switch (_type) {
+      TxType.expense => 'Nuevo gasto',
+      TxType.income => 'Nuevo ingreso',
+      TxType.transfer => 'Cambio / P2P',
+    };
 
-    final liveAmount = _resolvedAmount;
-    final altCurrency =
-        _currency == CurrencyCode.ves ? CurrencyCode.usd : CurrencyCode.ves;
-    final liveRate = _resolvedRate();
-    final previewAlt = liveAmount <= 0
-        ? 0.0
-        : _currency == CurrencyCode.ves
-            ? (liveRate > 0 ? liveAmount / liveRate : 0.0)
-            : (_currency == CurrencyCode.usdt
-                ? liveAmount * data.rates.usdtP2p
-                : liveAmount * liveRate);
-
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 16,
-        right: 16,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 16,
+    return Container(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.92,
       ),
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SegmentedButton<TxType>(
-              segments: const [
-                ButtonSegment(value: TxType.expense, label: Text('Gasto')),
-                ButtonSegment(value: TxType.income, label: Text('Ingreso')),
-                ButtonSegment(
-                  value: TxType.transfer,
-                  label: Text('P2P / Transf.'),
-                ),
-              ],
-              selected: {_type},
-              onSelectionChanged: (s) => setState(() {
-                _type = s.first;
-                if (_type != TxType.expense) _mixedPayment = false;
-              }),
+      decoration: BoxDecoration(
+        color: EpColors.card(context),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        border: Border.all(color: EpColors.line(context)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(height: 10),
+          Container(
+            width: 38,
+            height: 4,
+            decoration: BoxDecoration(
+              color: EpColors.muted(context).withValues(alpha: 0.35),
+              borderRadius: BorderRadius.circular(99),
             ),
-            const SizedBox(height: 12),
-            if (!_mixedPayment) ...[
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                decoration: BoxDecoration(
-                  color: cs.primary.withValues(alpha: 0.07),
-                  borderRadius: BorderRadius.circular(16),
+          ),
+          // Header
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 14, 10),
+            child: Row(
+              children: [
+                if (_step > 0)
+                  _CircleBtn(
+                    icon: Icons.chevron_left_rounded,
+                    onTap: () => setState(() => _step--),
+                  )
+                else
+                  const SizedBox(width: 34),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    titleLabel,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.4,
+                      color: EpColors.text(context),
+                    ),
+                  ),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Wrap(
-                          spacing: 6,
-                          children: CurrencyCode.values.map((c) {
-                            final selected = c == _currency;
-                            return ChoiceChip(
-                              label: Text(c.code),
-                              selected: selected,
-                              visualDensity: VisualDensity.compact,
-                              onSelected: (_) => setState(() => _currency = c),
-                            );
-                          }).toList(),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      _expr.isEmpty ? '${_currency.symbol} 0,00' : _expr,
-                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                    ),
-                    Text(
-                      '≈ ${Formatters.money(previewAlt, altCurrency)} (${_rateSource.shortLabel}: ${Formatters.rate(liveRate)})',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: cs.onSurface.withValues(alpha: 0.65),
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
-              ArithmeticKeypad(
-                expression: _expr,
-                onChanged: (v) => setState(() => _expr = v),
-              ),
-            ] else ...[
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _firstSplitCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(labelText: 'Monto 1'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _accountId,
-                      decoration: const InputDecoration(labelText: 'Cuenta 1'),
-                      items: data.accounts
-                          .map((a) => DropdownMenuItem(
-                                value: a.id,
-                                child: Text('${a.name} (${a.currency.code})',
-                                    overflow: TextOverflow.ellipsis),
-                              ))
-                          .toList(),
-                      onChanged: (v) =>
-                          setState(() => _accountId = v ?? _accountId),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _secondSplitCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(labelText: 'Monto 2'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _secondAccountId,
-                      decoration: const InputDecoration(labelText: 'Cuenta 2'),
-                      items: data.accounts
-                          .map((a) => DropdownMenuItem(
-                                value: a.id,
-                                child: Text('${a.name} (${a.currency.code})',
-                                    overflow: TextOverflow.ellipsis),
-                              ))
-                          .toList(),
-                      onChanged: (v) => setState(() => _secondAccountId = v),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-            const SizedBox(height: 8),
-            TextField(
-              controller: _titleCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Concepto (opcional)',
-                hintText: 'Ej. Farmatodo, almuerzo, cambio P2P…',
-                prefixIcon: Icon(Icons.edit_note_rounded),
-              ),
-            ),
-            const SizedBox(height: 10),
-            if (!_mixedPayment)
-              Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _accountId,
-                      isExpanded: true,
-                      decoration: InputDecoration(
-                        labelText: _type == TxType.transfer
-                            ? 'Desde cuenta'
-                            : 'Cuenta',
+                // Progress pills
+                Row(
+                  children: List.generate(_totalSteps, (i) {
+                    final active = i == _step;
+                    return AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      margin: const EdgeInsets.only(right: 4),
+                      width: active ? 18 : 7,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: active
+                            ? EpColors.accent(context)
+                            : EpColors.accent(context).withValues(alpha: 0.25),
+                        borderRadius: BorderRadius.circular(99),
                       ),
-                      items: data.accounts
-                          .map((a) => DropdownMenuItem(
-                                value: a.id,
-                                child: Text('${a.name} (${a.currency.code})',
-                                    overflow: TextOverflow.ellipsis),
-                              ))
-                          .toList(),
-                      onChanged: (v) {
-                        if (v == null) return;
-                        final acc = data.accounts.firstWhere((a) => a.id == v);
-                        setState(() {
-                          _accountId = v;
-                          _currency = acc.currency;
-                        });
-                      },
-                    ),
-                  ),
-                  if (_type == TxType.transfer) ...[
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _toAccountId,
-                        isExpanded: true,
-                        decoration: const InputDecoration(labelText: 'Hacia'),
-                        items: data.accounts
-                            .map((a) => DropdownMenuItem(
-                                  value: a.id,
-                                  child: Text('${a.name} (${a.currency.code})',
-                                      overflow: TextOverflow.ellipsis),
-                                ))
-                            .toList(),
-                        onChanged: (v) => setState(() => _toAccountId = v),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            if (_type == TxType.transfer) ...[
-              const SizedBox(height: 8),
-              TextField(
-                controller: _receivedCtrl,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'Monto recibido (opcional, vacío = automático)',
-                  prefixIcon: Icon(Icons.swap_horiz_rounded),
-                ),
-              ),
-            ],
-            if (_type != TxType.transfer) ...[
-              const SizedBox(height: 10),
-              SizedBox(
-                height: 42,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: categories.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 6),
-                  itemBuilder: (_, idx) {
-                    final cat = categories[idx];
-                    final selected = cat.id == _categoryId;
-                    return FilterChip(
-                      selected: selected,
-                      avatar: Icon(
-                        VenezuelaPresets.iconFromKey(cat.iconKey),
-                        size: 16,
-                        color: selected
-                            ? cs.primary
-                            : Color(cat.colorValue),
-                      ),
-                      label: Text(cat.name),
-                      onSelected: (_) => setState(() => _categoryId = cat.id),
                     );
+                  }),
+                ),
+                const SizedBox(width: 6),
+                _CircleBtn(
+                  icon: Icons.mic_rounded,
+                  iconColor: EpColors.accent(context),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    showVoiceSheet(context, onAlert: widget.onAlert);
                   },
                 ),
-              ),
-            ],
-            const SizedBox(height: 6),
-            TextButton.icon(
-              onPressed: () => setState(() => _showAdvanced = !_showAdvanced),
-              icon: Icon(
-                _showAdvanced
-                    ? Icons.expand_less_rounded
-                    : Icons.tune_rounded,
-                size: 18,
-              ),
-              label: const Text('Tasa, comisión, IGTF 3% y pago mixto'),
+                const SizedBox(width: 6),
+                _CircleBtn(
+                  icon: Icons.close_rounded,
+                  onTap: () => Navigator.of(context).pop(),
+                ),
+              ],
             ),
-            if (_showAdvanced) ...[
-              Wrap(
-                spacing: 6,
-                children: RateSource.values.map((s) {
-                  return ChoiceChip(
-                    label: Text(s.shortLabel),
-                    selected: _rateSource == s,
-                    onSelected: (_) => setState(() => _rateSource = s),
-                  );
-                }).toList(),
-              ),
-              if (_rateSource == RateSource.manual) ...[
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _manualRateCtrl,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(
-                    labelText: 'Tasa manual (Bs. por 1 USD)',
-                  ),
-                  onChanged: (_) => setState(() {}),
-                ),
-              ],
-              const SizedBox(height: 8),
-              TextField(
-                controller: _feeCtrl,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                  labelText: 'Comisión bancaria (${_currency.code})',
-                  hintText: 'Ej. Pago Móvil o fee P2P',
-                ),
-              ),
-              if (_type == TxType.expense) ...[
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Aplicar IGTF 3% (divisas)'),
-                  value: _applyIgtf,
-                  onChanged: (v) => setState(() => _applyIgtf = v),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Pago mixto (2 cuentas/monedas)'),
-                  value: _mixedPayment,
-                  onChanged: (v) => setState(() => _mixedPayment = v),
-                ),
-              ],
-            ],
-            const SizedBox(height: 10),
-            FilledButton.icon(
-              onPressed: _save,
-              icon: const Icon(Icons.check_rounded),
-              label: const Text('Guardar movimiento'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(50),
-                shape: RoundedRectangleBorder(
+          ),
+          // Type pills only on Step 0
+          if (_step == 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: EpColors.card2(context),
                   borderRadius: BorderRadius.circular(14),
                 ),
+                child: Row(
+                  children: [
+                    _typeTab(TxType.expense, 'Gasto'),
+                    _typeTab(TxType.income, 'Ingreso'),
+                    _typeTab(TxType.transfer, 'P2P'),
+                  ],
+                ),
+              ),
+            ),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 2, 16, 18),
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 200),
+                child: _buildCurrentStep(context, acc),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _typeTab(TxType t, String label) {
+    final active = _type == t;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => _switchType(t),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? EpColors.accent(context) : Colors.transparent,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              color: active ? Colors.white : EpColors.muted(context),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCurrentStep(BuildContext context, Account? acc) {
+    if (_type == TxType.transfer) {
+      return _step == 0 ? _buildP2pAccounts(context) : _buildP2pAmount(context);
+    }
+    if (_step == 0) return _buildAccountStep(context);
+    if (_step == 1) return _buildAmountStep(context, acc);
+    if (_type == TxType.income) return _buildIncomeFinishStep(context, acc);
+    return _step == 2
+        ? _buildCategoryStep(context)
+        : _buildExpenseFinishStep(context, acc);
+  }
+
+  Widget _buildAccountStep(BuildContext context) {
+    final accounts = ref.read(appStateProvider).accounts;
+    return Column(
+      key: const ValueKey('step_acc'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          _type == TxType.expense ? '¿Desde qué cuenta pagaste?' : '¿Dónde entró el dinero?',
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: EpColors.muted(context),
+          ),
+        ),
+        const SizedBox(height: 12),
+        ...accounts.map((a) {
+          final selected = a.id == _accountId;
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(18),
+              onTap: () {
+                setState(() {
+                  _accountId = a.id;
+                  _step = 1;
+                });
+              },
+              child: Container(
+                padding: const EdgeInsets.all(13),
+                decoration: BoxDecoration(
+                  color: EpColors.card2(context),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: selected
+                        ? EpColors.accent(context)
+                        : EpColors.line(context),
+                    width: selected ? 1.5 : 1,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    BrandLogo(
+                      brandId: a.brandId,
+                      fallbackName: a.name,
+                      size: 42,
+                      radius: 12,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            a.name,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 15,
+                              color: EpColors.text(context),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${a.currency.code} · ${MoneyFormat.format(a.balance, a.currency)}',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: EpColors.muted(context),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: EpColors.muted(context),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _buildAmountStep(BuildContext context, Account? acc) {
+    final data = ref.read(appStateProvider);
+    final currency = acc?.currency ?? CurrencyCode.usd;
+    final amount = _cents / 100.0;
+    final eqCurrency =
+        currency == CurrencyCode.ves ? CurrencyCode.usd : CurrencyCode.ves;
+    final eq = CurrencyMath.convert(
+      amount,
+      currency,
+      eqCurrency,
+      data.rates,
+      usdReference: currency == CurrencyCode.usdt
+          ? RateSource.usdtP2p
+          : data.defaultRateSource,
+    );
+
+    return Column(
+      key: const ValueKey('step_amt'),
+      children: [
+        if (acc != null)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              color: EpColors.card2(context),
+              borderRadius: BorderRadius.circular(99),
+              border: Border.all(color: EpColors.line(context)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                BrandLogo(brandId: acc.brandId, fallbackName: acc.name, size: 22, radius: 7),
+                const SizedBox(width: 8),
+                Text(
+                  '${acc.name} · ${currency.code}',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: EpColors.text(context),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 18),
+        Text(
+          MoneyFormat.format(amount, currency),
+          style: tabular(TextStyle(
+            fontSize: 40,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -1.4,
+            color: EpColors.text(context),
+          )),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          '≈ ${MoneyFormat.format(eq, eqCurrency)}',
+          style: tabular(TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: EpColors.muted(context),
+          )),
+        ),
+        const SizedBox(height: 20),
+        _buildKeypad(context),
+        const SizedBox(height: 16),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            onPressed: _cents > 0 ? () => setState(() => _step = 2) : null,
+            child: const Text('Continuar'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildKeypad(BuildContext context) {
+    final keys = [
+      ['1', '2', '3'],
+      ['4', '5', '6'],
+      ['7', '8', '9'],
+      ['00', '0', '⌫'],
+    ];
+    return Column(
+      children: keys.map((row) {
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(
+            children: row.map((k) {
+              return Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
+                  child: Material(
+                    color: EpColors.card2(context),
+                    borderRadius: BorderRadius.circular(16),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => k == '⌫' ? _popDigit() : _pushDigit(k),
+                      child: Container(
+                        height: 56,
+                        alignment: Alignment.center,
+                        child: k == '⌫'
+                            ? Icon(Icons.backspace_outlined,
+                                size: 22, color: EpColors.text(context))
+                            : Text(
+                                k,
+                                style: tabular(TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w700,
+                                  color: EpColors.text(context),
+                                )),
+                              ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildCategoryStep(BuildContext context) {
+    final cats = ref
+        .read(appStateProvider)
+        .categories
+        .where((c) => !c.isIncome && c.id != 'cat_transfer')
+        .toList();
+
+    return Column(
+      key: const ValueKey('step_cat'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Elige una categoría',
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: EpColors.muted(context),
+          ),
+        ),
+        const SizedBox(height: 12),
+        GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+            childAspectRatio: 1.05,
+          ),
+          itemCount: cats.length,
+          itemBuilder: (ctx, i) {
+            final c = cats[i];
+            final selected = c.id == _categoryId;
+            return InkWell(
+              borderRadius: BorderRadius.circular(18),
+              onTap: () {
+                setState(() {
+                  _categoryId = c.id;
+                  _step = 3;
+                });
+              },
+              child: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: EpColors.card2(context),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: selected
+                        ? Color(c.colorValue)
+                        : EpColors.line(context),
+                    width: selected ? 1.5 : 1,
+                  ),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    CategoryIconBox(
+                      iconKey: c.iconKey,
+                      color: Color(c.colorValue),
+                      size: 38,
+                    ),
+                    const SizedBox(height: 7),
+                    Text(
+                      c.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: EpColors.text(context),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildExpenseFinishStep(BuildContext context, Account? acc) {
+    final data = ref.read(appStateProvider);
+    final cat = data.categories.firstWhere(
+      (c) => c.id == _categoryId,
+      orElse: () => data.categories.first,
+    );
+    final suggestions = BrandCatalog.merchantsForCategory(cat.id);
+    final currency = acc?.currency ?? CurrencyCode.usd;
+
+    return Column(
+      key: const ValueKey('step_finish'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Summary card
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: EpColors.card2(context),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: EpColors.line(context)),
+          ),
+          child: Row(
+            children: [
+              _merchantId != null
+                  ? BrandLogo(brandId: _merchantId, size: 42, radius: 12)
+                  : CategoryIconBox(
+                      iconKey: cat.iconKey,
+                      color: Color(cat.colorValue),
+                      size: 42,
+                    ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${acc?.name ?? ''} · ${cat.name}',
+                      style: TextStyle(fontSize: 12.5, color: EpColors.muted(context)),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      MoneyFormat.format(_cents / 100.0, currency),
+                      style: tabular(TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        color: EpColors.text(context),
+                      )),
+                    ),
+                  ],
+                ),
+              ),
+              TextButton(
+                onPressed: () => setState(() => _step = 1),
+                child: Text(
+                  'Cambiar',
+                  style: TextStyle(
+                    color: EpColors.accent(context),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          'Tienda o servicio (opcional)',
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: EpColors.muted(context),
+          ),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 82,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: suggestions.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (ctx, i) {
+              final m = suggestions[i];
+              final sel = _merchantId == m.id;
+              return GestureDetector(
+                onTap: () {
+                  setState(() {
+                    _merchantId = sel ? null : m.id;
+                    if (!sel) _titleCtrl.text = m.name;
+                  });
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  width: 72,
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 5),
+                  decoration: BoxDecoration(
+                    color: EpColors.card2(context),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: sel
+                          ? EpColors.accent(context)
+                          : EpColors.line(context),
+                      width: sel ? 1.5 : 1,
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      BrandLogo(brandId: m.id, size: 36, radius: 10),
+                      const SizedBox(height: 5),
+                      Text(
+                        m.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: EpColors.text(context),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 14),
+        TextField(
+          controller: _titleCtrl,
+          decoration: const InputDecoration(
+            hintText: 'Concepto (ej. Compra semanal)',
+          ),
+        ),
+        const SizedBox(height: 10),
+        Center(
+          child: TextButton.icon(
+            onPressed: () => setState(() => _showExtras = !_showExtras),
+            icon: Icon(
+              _showExtras ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+              size: 18,
+              color: EpColors.muted(context),
+            ),
+            label: Text(
+              'Más detalles',
+              style: TextStyle(
+                color: EpColors.muted(context),
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        ),
+        if (_showExtras) ...[
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: _date,
+                      firstDate: DateTime(2022),
+                      lastDate: DateTime.now().add(const Duration(days: 30)),
+                    );
+                    if (picked != null) setState(() => _date = picked);
+                  },
+                  icon: const Icon(Icons.calendar_today_rounded, size: 16),
+                  label: Text(MoneyFormat.shortDate(_date)),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: _feeCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    hintText: 'Comisión (${currency.symbol})',
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _noteCtrl,
+            decoration: const InputDecoration(hintText: 'Nota opcional'),
+          ),
+          if (currency == CurrencyCode.usd)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Aplicar IGTF 3%'),
+              value: _applyIgtf,
+              onChanged: (v) => setState(() => _applyIgtf = v),
+            ),
+        ],
+        const SizedBox(height: 16),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            onPressed: _save,
+            child: const Text('Guardar gasto'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildIncomeFinishStep(BuildContext context, Account? acc) {
+    final cats = ref
+        .read(appStateProvider)
+        .categories
+        .where((c) => c.isIncome)
+        .toList();
+    return Column(
+      key: const ValueKey('step_in_finish'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '¿De dónde vino el ingreso?',
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: EpColors.muted(context),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: cats.map((c) {
+            final sel = _categoryId == c.id;
+            return ChoiceChip(
+              label: Text(c.name),
+              selected: sel,
+              onSelected: (_) => setState(() => _categoryId = c.id),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 14),
+        TextField(
+          controller: _titleCtrl,
+          decoration: const InputDecoration(
+            hintText: 'Concepto (ej. Pago cliente diseño)',
+          ),
+        ),
+        const SizedBox(height: 16),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            onPressed: _save,
+            child: Text(
+              'Guardar ingreso · ${MoneyFormat.format(_cents / 100.0, acc?.currency ?? CurrencyCode.usd)}',
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildP2pAccounts(BuildContext context) {
+    final accounts = ref.read(appStateProvider).accounts;
+    return Column(
+      key: const ValueKey('p2p_acc'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Sale de', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: EpColors.muted(context))),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 76,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: accounts.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (ctx, i) {
+              final a = accounts[i];
+              final sel = a.id == _accountId;
+              return _accChip(a, sel, () {
+                setState(() {
+                  _accountId = a.id;
+                  if (_toAccountId == a.id && accounts.length > 1) {
+                    _toAccountId = accounts.firstWhere((x) => x.id != a.id).id;
+                  }
+                  _syncP2pReceive();
+                });
+              });
+            },
+          ),
+        ),
+        const SizedBox(height: 16),
+        Text('Entra en', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: EpColors.muted(context))),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 76,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: accounts.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (ctx, i) {
+              final a = accounts[i];
+              final disabled = a.id == _accountId;
+              final sel = a.id == _toAccountId;
+              return Opacity(
+                opacity: disabled ? 0.35 : 1,
+                child: _accChip(a, sel, disabled ? () {} : () {
+                  setState(() {
+                    _toAccountId = a.id;
+                    _syncP2pReceive();
+                  });
+                }),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 18),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            onPressed: _accountId != null && _toAccountId != null && _accountId != _toAccountId
+                ? () => setState(() => _step = 1)
+                : null,
+            child: const Text('Continuar'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _accChip(Account a, bool sel, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 86,
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: EpColors.card2(context),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: sel ? EpColors.accent(context) : EpColors.line(context),
+            width: sel ? 1.5 : 1,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            BrandLogo(brandId: a.brandId, fallbackName: a.name, size: 32, radius: 9),
+            const SizedBox(height: 5),
+            Text(
+              a.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: EpColors.text(context),
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildP2pAmount(BuildContext context) {
+    final data = ref.read(appStateProvider);
+    final from = _findAccount(data.accounts, _accountId);
+    final to = _findAccount(data.accounts, _toAccountId);
+    if (from == null || to == null) return const SizedBox.shrink();
+
+    return Column(
+      key: const ValueKey('p2p_amt'),
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            BrandLogo(brandId: from.brandId, fallbackName: from.name, size: 32, radius: 9),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Icon(Icons.arrow_forward_rounded, color: EpColors.accent(context)),
+            ),
+            BrandLogo(brandId: to.brandId, fallbackName: to.name, size: 32, radius: 9),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Text(
+          'Envías ${MoneyFormat.format(_cents / 100.0, from.currency)}',
+          style: tabular(TextStyle(
+            fontSize: 28,
+            fontWeight: FontWeight.w800,
+            color: EpColors.text(context),
+          )),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Recibes ≈ ${MoneyFormat.format(_receiveCents / 100.0, to.currency)}',
+          style: tabular(TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+            color: EpColors.incomeColor(context),
+          )),
+        ),
+        const SizedBox(height: 18),
+        _buildKeypad(context),
+        const SizedBox(height: 14),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            onPressed: _cents > 0 ? _save : null,
+            child: const Text('Confirmar cambio'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CircleBtn extends StatelessWidget {
+  final IconData icon;
+  final Color? iconColor;
+  final VoidCallback onTap;
+
+  const _CircleBtn({required this.icon, this.iconColor, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: EpColors.card2(context),
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: SizedBox(
+          width: 34,
+          height: 34,
+          child: Icon(icon, size: 18, color: iconColor ?? EpColors.text(context)),
         ),
       ),
     );

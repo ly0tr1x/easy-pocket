@@ -1,17 +1,20 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../../core/services/security_service.dart';
 import 'seed_data.dart';
 
-/// Local-first SQLite store containing AES-256 encrypted application state.
-/// Zero external servers, zero user accounts required.
+/// Local-first database:
+/// - On Android / iOS: SQLite with encrypted state envelope.
+/// - On Web: SharedPreferences (localStorage) JSON persistence so Web runs identically.
 class LocalDatabase {
   static const _dbName = 'easy_pocket.db';
   static const _table = 'secure_store';
-  static const _stateKey = 'app_data_v1';
+  static const _stateKey = 'app_data_v2';
 
   Database? _db;
   final SecurityService _security;
@@ -41,6 +44,17 @@ class LocalDatabase {
 
   Future<AppData> load() async {
     try {
+      if (kIsWeb) {
+        final prefs = await SharedPreferences.getInstance();
+        final raw = prefs.getString(_stateKey);
+        if (raw == null || raw.isEmpty) {
+          final initial = SeedData.createInitial();
+          await save(initial);
+          return initial;
+        }
+        return AppData.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+      }
+
       final db = await _open();
       final rows = await db.query(
         _table,
@@ -57,14 +71,19 @@ class LocalDatabase {
       final plainJson = await _security.decryptLocalJson(envelope);
       return AppData.fromJson(jsonDecode(plainJson) as Map<String, dynamic>);
     } catch (_) {
-      // Fallback safely if secure key changed on device restore.
       return SeedData.createInitial();
     }
   }
 
   Future<void> save(AppData data) async {
-    final db = await _open();
     final plainJson = jsonEncode(data.toJson());
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_stateKey, plainJson);
+      return;
+    }
+
+    final db = await _open();
     final envelope = await _security.encryptLocalJson(plainJson);
     await db.insert(
       _table,
@@ -78,6 +97,11 @@ class LocalDatabase {
   }
 
   Future<void> clearAll() async {
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_stateKey);
+      return;
+    }
     final db = await _open();
     await db.delete(_table);
   }

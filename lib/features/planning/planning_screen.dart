@@ -2,16 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../core/constants/venezuela_presets.dart';
+import '../../core/constants/brand_catalog.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/utils/currency_math.dart';
 import '../../core/utils/formatters.dart';
+import '../../data/database/seed_data.dart';
 import '../../data/models/budget.dart';
 import '../../data/models/cashea_plan.dart';
 import '../../data/models/enums.dart';
 import '../../data/models/recurring_item.dart';
 import '../../data/models/savings_goal.dart';
 import '../../providers/app_state.dart';
+import '../../widgets/brand_logo.dart';
 import '../../widgets/common_widgets.dart';
+
+const _uuid = Uuid();
 
 class PlanningScreen extends ConsumerStatefulWidget {
   const PlanningScreen({super.key});
@@ -21,911 +26,237 @@ class PlanningScreen extends ConsumerStatefulWidget {
 }
 
 class _PlanningScreenState extends ConsumerState<PlanningScreen> {
-  static const _uuid = Uuid();
-  int _tab = 0; // 0 Presupuestos, 1 Cashea, 2 Metas, 3 Recurrentes
+  String _tab = 'credits'; // budgets | credits | goals | recurring
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Planificación'),
-        actions: [
-          IconButton(
-            tooltip: 'Agregar',
-            icon: const Icon(Icons.add_rounded),
-            onPressed: () {
-              switch (_tab) {
-                case 0:
-                  _showAddBudget(context);
-                case 1:
-                  _showAddCashea(context);
-                case 2:
-                  _showAddGoal(context);
-                case 3:
-                  _showAddRecurring(context);
-              }
-            },
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: SegmentedButton<int>(
-                segments: const [
-                  ButtonSegment(value: 0, label: Text('Presupuestos')),
-                  ButtonSegment(value: 1, label: Text('Cashea')),
-                  ButtonSegment(value: 2, label: Text('Metas')),
-                  ButtonSegment(value: 3, label: Text('Recurrentes')),
-                ],
-                selected: {_tab},
-                onSelectionChanged: (s) => setState(() => _tab = s.first),
-              ),
-            ),
-          ),
-          Expanded(
-            child: IndexedStack(
-              index: _tab,
-              children: [
-                _buildBudgets(),
-                _buildCashea(),
-                _buildGoals(),
-                _buildRecurring(),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBudgets() {
-    final data = ref.watch(appStateProvider);
-    final notifier = ref.read(appStateProvider.notifier);
-    final cs = Theme.of(context).colorScheme;
-    final now = DateTime.now();
-
-    if (data.budgets.isEmpty) {
-      return ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          EmptyStateCard(
-            icon: Icons.pie_chart_outline_rounded,
-            title: 'Sin presupuestos aún',
-            subtitle:
-                'Crea límites mensuales, quincenales (15 y último) o semanales en la moneda que prefieras.',
-            actionLabel: 'Crear presupuesto',
-            onAction: () => _showAddBudget(context),
-          ),
-        ],
-      );
-    }
-
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-      itemCount: data.budgets.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 10),
-      itemBuilder: (_, idx) {
-        final b = data.budgets[idx];
-        final window = CurrencyMath.periodWindow(b.period, now);
-        final spent = data.transactions
-            .where((tx) =>
-                tx.type == TxType.expense &&
-                !tx.date.isBefore(window.start) &&
-                !tx.date.isAfter(window.end) &&
-                (b.categoryId == null || tx.categoryId == b.categoryId))
-            .fold<double>(
-              0,
-              (acc, tx) =>
-                  acc +
-                  CurrencyMath.convert(
-                    tx.totalWithExtras,
-                    tx.currency,
-                    b.currency,
-                    data.rates,
-                    usdReference: b.rateSource,
-                  ),
-            );
-        final ratio =
-            b.limitAmount <= 0 ? 0.0 : (spent / b.limitAmount).clamp(0.0, 1.0);
-        final over = spent > b.limitAmount;
-        final barColor = over
-            ? cs.error
-            : ratio >= 0.8
-                ? const Color(0xFFD97706)
-                : cs.primary;
-        final cat = b.categoryId != null
-            ? notifier.categoryById(b.categoryId!)
-            : null;
-
-        return Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    if (cat != null) ...[
-                      Icon(
-                        VenezuelaPresets.iconFromKey(cat.iconKey),
-                        size: 20,
-                        color: Color(cat.colorValue),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            b.name,
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                          Text(
-                            '${b.period.label} · ${window.label}',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: cs.onSurface.withValues(alpha: 0.6),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                      onPressed: () => notifier.deleteBudget(b.id),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
-                  child: LinearProgressIndicator(
-                    value: ratio,
-                    minHeight: 8,
-                    color: barColor,
-                    backgroundColor: barColor.withValues(alpha: 0.14),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    TabularAmountText(
-                      amount: spent,
-                      currency: b.currency,
-                      hidden: data.hideBalances,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        color: barColor,
-                      ),
-                    ),
-                    Text(
-                      'de ${Formatters.money(b.limitAmount, b.currency, hidden: data.hideBalances)} (${(ratio * 100).toStringAsFixed(0)}%)',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: cs.onSurface.withValues(alpha: 0.65),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildCashea() {
-    final data = ref.watch(appStateProvider);
-    final notifier = ref.read(appStateProvider.notifier);
-    final cs = Theme.of(context).colorScheme;
-
-    if (data.casheaPlans.isEmpty) {
-      return ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          EmptyStateCard(
-            icon: Icons.calendar_month_rounded,
-            title: 'Controla tus cuotas de Cashea',
-            subtitle:
-                'Registra la inicial y genera automáticamente tus cuotas cada 14 días en USD con su equivalente en Bs. a la tasa del día.',
-            actionLabel: 'Nuevo plan Cashea',
-            onAction: () => _showAddCashea(context),
-          ),
-        ],
-      );
-    }
-
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-      itemCount: data.casheaPlans.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 12),
-      itemBuilder: (_, idx) {
-        final plan = data.casheaPlans[idx];
-        final rate = CurrencyMath.vesPerUnit(data.rates, plan.rateSource);
-        return Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            plan.merchant,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 16,
-                            ),
-                          ),
-                          Text(
-                            'Total \$${plan.totalUsd.toStringAsFixed(2)} · Inicial ${plan.initialPercent.toStringAsFixed(0)}% · cada ${plan.intervalDays} días',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: cs.onSurface.withValues(alpha: 0.6),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                      onPressed: () => notifier.deleteCasheaPlan(plan.id),
-                    ),
-                  ],
-                ),
-                const Divider(height: 20),
-                ...plan.installments.map((inst) {
-                  final vesEq = inst.amountUsd * rate;
-                  final overdue =
-                      !inst.paid && inst.dueDate.isBefore(DateTime.now());
-                  return ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      inst.paid
-                          ? Icons.check_circle_rounded
-                          : overdue
-                              ? Icons.error_outline_rounded
-                              : Icons.schedule_rounded,
-                      color: inst.paid
-                          ? const Color(0xFF15803D)
-                          : overdue
-                              ? cs.error
-                              : const Color(0xFFD97706),
-                    ),
-                    title: Text(
-                      '${inst.label} · ${Formatters.shortDate(inst.dueDate)}',
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Text(
-                      inst.paid
-                          ? 'Pagada${inst.paidRateUsed != null ? ' a ${Formatters.rate(inst.paidRateUsed!)}' : ''}'
-                          : '≈ ${Formatters.money(vesEq, CurrencyCode.ves)} (${plan.rateSource.shortLabel})',
-                      style: const TextStyle(fontSize: 11.5),
-                    ),
-                    trailing: inst.paid
-                        ? Text(
-                            Formatters.money(inst.amountUsd, CurrencyCode.usd),
-                            style: const TextStyle(
-                              decoration: TextDecoration.lineThrough,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          )
-                        : FilledButton.tonal(
-                            onPressed: () => _showPayCasheaDialog(plan, inst),
-                            style: FilledButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            child: Text(
-                              'Pagar \$${inst.amountUsd.toStringAsFixed(0)}',
-                            ),
-                          ),
-                  );
-                }),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildGoals() {
-    final data = ref.watch(appStateProvider);
-    final notifier = ref.read(appStateProvider.notifier);
-    final cs = Theme.of(context).colorScheme;
-    final now = DateTime.now();
-
-    if (data.goals.isEmpty) {
-      return ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          EmptyStateCard(
-            icon: Icons.flag_rounded,
-            title: 'Crea una meta de ahorro',
-            subtitle:
-                'Calculamos cuánto apartar cada quincena para llegar sin estrés (ej. laptop, fondo de emergencia, viaje).',
-            actionLabel: 'Nueva meta',
-            onAction: () => _showAddGoal(context),
-          ),
-        ],
-      );
-    }
-
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-      itemCount: data.goals.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 10),
-      itemBuilder: (_, idx) {
-        final g = data.goals[idx];
-        final biweekly = g.suggestedBiweeklyContribution(now);
-        return Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    CircleAvatar(
-                      backgroundColor: Color(g.colorValue).withValues(alpha: 0.14),
-                      child: Icon(Icons.savings_rounded, color: Color(g.colorValue)),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            g.name,
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                          Text(
-                            'Meta: ${Formatters.fullDate(g.targetDate)} · sugerido ${Formatters.money(biweekly, g.currency)}/quincena',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: cs.onSurface.withValues(alpha: 0.6),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                      onPressed: () => notifier.deleteGoal(g.id),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
-                  child: LinearProgressIndicator(
-                    value: g.progress,
-                    minHeight: 8,
-                    color: Color(g.colorValue),
-                    backgroundColor: Color(g.colorValue).withValues(alpha: 0.14),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    TabularAmountText(
-                      amount: g.savedAmount,
-                      currency: g.currency,
-                      hidden: data.hideBalances,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    Row(
-                      children: [
-                        Text(
-                          'de ${Formatters.money(g.targetAmount, g.currency, hidden: data.hideBalances)}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: cs.onSurface.withValues(alpha: 0.6),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        FilledButton.tonal(
-                          onPressed: () => _showContributeGoal(g),
-                          style: FilledButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          child: const Text('Abonar'),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildRecurring() {
-    final data = ref.watch(appStateProvider);
-    final notifier = ref.read(appStateProvider.notifier);
-
-    if (data.recurring.isEmpty) {
-      return ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          EmptyStateCard(
-            icon: Icons.repeat_rounded,
-            title: 'Agenda de pagos recurrentes',
-            subtitle:
-                'Registra alquiler, internet, suscripciones o ingresos fijos y anótalos con un solo toque cuando toque pagar.',
-            actionLabel: 'Agregar recurrente',
-            onAction: () => _showAddRecurring(context),
-          ),
-        ],
-      );
-    }
-
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-      itemCount: data.recurring.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 10),
-      itemBuilder: (_, idx) {
-        final item = data.recurring[idx];
-        return Card(
-          child: ListTile(
-            leading: CircleAvatar(
-              backgroundColor: (item.isIncome
-                      ? const Color(0xFF15803D)
-                      : const Color(0xFF2563EB))
-                  .withValues(alpha: 0.14),
-              child: Icon(
-                item.isIncome ? Icons.south_west_rounded : Icons.event_repeat_rounded,
-                color: item.isIncome
-                    ? const Color(0xFF15803D)
-                    : const Color(0xFF2563EB),
-              ),
-            ),
-            title: Text(
-              item.title,
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            subtitle: Text(
-              '${item.cadenceLabel} · próximo: ${Formatters.shortDate(item.nextDueDate)}',
-            ),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                FilledButton.tonal(
-                  onPressed: () async {
-                    await notifier.recordRecurringNow(item.id);
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('${item.title} registrado.')),
-                      );
-                    }
-                  },
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  child: const Text('Anotar'),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                  onPressed: () => notifier.deleteRecurring(item.id),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  // --- Dialogs & sheets ---
-
-  Future<void> _showAddBudget(BuildContext context) async {
-    final data = ref.read(appStateProvider);
-    final nameCtrl = TextEditingController();
-    final limitCtrl = TextEditingController();
-    var currency = CurrencyCode.usd;
-    var period = BudgetPeriod.biweekly;
-    String? catId = 'cat_market';
-    final expenseCats = data.categories.where((c) => !c.isIncome).toList();
-
-    await showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setState) => AlertDialog(
-          title: const Text('Nuevo presupuesto'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Nombre'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: limitCtrl,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'Límite'),
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<CurrencyCode>(
-                  initialValue: currency,
-                  decoration: const InputDecoration(labelText: 'Moneda'),
-                  items: CurrencyCode.values
-                      .map((c) =>
-                          DropdownMenuItem(value: c, child: Text(c.code)))
-                      .toList(),
-                  onChanged: (v) => setState(() => currency = v ?? currency),
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<BudgetPeriod>(
-                  initialValue: period,
-                  decoration: const InputDecoration(labelText: 'Ciclo'),
-                  items: BudgetPeriod.values
-                      .map((p) =>
-                          DropdownMenuItem(value: p, child: Text(p.label)))
-                      .toList(),
-                  onChanged: (v) => setState(() => period = v ?? period),
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String?>(
-                  initialValue: catId,
-                  decoration: const InputDecoration(labelText: 'Categoría'),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text('Todas las categorías'),
-                    ),
-                    ...expenseCats.map((c) =>
-                        DropdownMenuItem<String?>(value: c.id, child: Text(c.name))),
-                  ],
-                  onChanged: (v) => setState(() => catId = v),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final limit =
-                    double.tryParse(limitCtrl.text.replaceAll(',', '.')) ?? 0;
-                if (limit <= 0) return;
-                ref.read(appStateProvider.notifier).addBudget(
-                      Budget(
-                        id: _uuid.v4(),
-                        name: nameCtrl.text.trim().isEmpty
-                            ? 'Presupuesto'
-                            : nameCtrl.text.trim(),
-                        categoryId: catId,
-                        limitAmount: limit,
-                        currency: currency,
-                        period: period,
-                      ),
-                    );
-                Navigator.of(ctx).pop();
-              },
-              child: const Text('Guardar'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _showAddCashea(BuildContext context) async {
-    final data = ref.read(appStateProvider);
-    final merchCtrl = TextEditingController();
+  void _showAddPlanSheet() {
+    String platform = 'cashea';
+    final merchantCtrl = TextEditingController();
     final totalCtrl = TextEditingController();
-    final initialPctCtrl = TextEditingController(text: '40');
-    final countCtrl = TextEditingController(text: '3');
-    var initialPaid = true;
-    var rateSource = RateSource.bcvUsd;
-    String? accountId =
-        data.accounts.isNotEmpty ? data.accounts.first.id : null;
+    double initialPct = 50;
+    int cuotas = 3;
 
-    await showDialog(
+    showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setState) => AlertDialog(
-          title: const Text('Nuevo plan Cashea'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: merchCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Tienda / comercio',
-                    hintText: 'Ej. Traki, Farmatodo, Ivoo…',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: totalCtrl,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  decoration:
-                      const InputDecoration(labelText: 'Precio total (USD)'),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: initialPctCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration:
-                            const InputDecoration(labelText: 'Inicial (%)'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: countCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration:
-                            const InputDecoration(labelText: 'Nº cuotas'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<RateSource>(
-                  initialValue: rateSource,
-                  decoration:
-                      const InputDecoration(labelText: 'Tasa de referencia'),
-                  items: RateSource.values
-                      .map((s) =>
-                          DropdownMenuItem(value: s, child: Text(s.shortLabel)))
-                      .toList(),
-                  onChanged: (v) => setState(() => rateSource = v ?? rateSource),
-                ),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Ya pagué la inicial hoy'),
-                  value: initialPaid,
-                  onChanged: (v) => setState(() => initialPaid = v ?? true),
-                ),
-                if (initialPaid && data.accounts.isNotEmpty)
-                  DropdownButtonFormField<String>(
-                    initialValue: accountId,
-                    decoration:
-                        const InputDecoration(labelText: 'Descontar inicial de'),
-                    items: data.accounts
-                        .map((a) => DropdownMenuItem(
-                              value: a.id,
-                              child: Text('${a.name} (${a.currency.code})'),
-                            ))
-                        .toList(),
-                    onChanged: (v) => setState(() => accountId = v),
-                  ),
-              ],
-            ),
+        builder: (ctx, setS) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            18,
+            16,
+            18,
+            MediaQuery.of(ctx).viewInsets.bottom + 22,
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final total =
-                    double.tryParse(totalCtrl.text.replaceAll(',', '.')) ?? 0;
-                final pct = double.tryParse(
-                        initialPctCtrl.text.replaceAll(',', '.')) ??
-                    40;
-                final count = int.tryParse(countCtrl.text) ?? 3;
-                if (total <= 0 || merchCtrl.text.trim().isEmpty) return;
-
-                final now = DateTime.now();
-                final plan = CasheaPlan(
-                  id: _uuid.v4(),
-                  merchant: merchCtrl.text.trim(),
-                  totalUsd: total,
-                  initialPercent: pct,
-                  installmentCount: count,
-                  intervalDays: 14,
-                  purchaseDate: now,
-                  rateSource: rateSource,
-                  installments: CasheaPlan.generateSchedule(
-                    totalUsd: total,
-                    initialPercent: pct,
-                    installmentCount: count,
-                    intervalDays: 14,
-                    purchaseDate: now,
-                    initialPaid: initialPaid,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Nueva compra en cuotas', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: EpColors.text(ctx))),
+              const SizedBox(height: 12),
+              Row(
+                children: ['cashea', 'krece', 'ubii'].map((p) {
+                  final active = platform == p;
+                  return Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: GestureDetector(
+                        onTap: () => setS(() => platform = p),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          decoration: BoxDecoration(
+                            color: EpColors.card2(ctx),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: active ? EpColors.accent(ctx) : EpColors.line(ctx), width: active ? 1.5 : 1),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              BrandLogo(brandId: p, size: 24, radius: 6),
+                              const SizedBox(width: 6),
+                              Text('${p[0].toUpperCase()}${p.substring(1)}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 12),
+              TextField(controller: merchantCtrl, decoration: const InputDecoration(hintText: 'Tienda (ej. Traki, Multimax)')),
+              const SizedBox(height: 10),
+              TextField(
+                controller: totalCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(hintText: 'Monto total (USD)'),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Text('Inicial: ${initialPct.round()}%', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  Expanded(
+                    child: Slider(
+                      value: initialPct,
+                      min: 20,
+                      max: 60,
+                      divisions: 4,
+                      onChanged: (v) => setS(() => initialPct = v),
+                    ),
                   ),
-                );
-                ref.read(appStateProvider.notifier).addCasheaPlan(
-                      plan,
-                      initialAccountId: initialPaid ? accountId : null,
+                  DropdownButton<int>(
+                    value: cuotas,
+                    items: const [
+                      DropdownMenuItem(value: 3, child: Text('3 cuotas')),
+                      DropdownMenuItem(value: 4, child: Text('4 cuotas')),
+                      DropdownMenuItem(value: 6, child: Text('6 cuotas')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setS(() => cuotas = v);
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () {
+                    final total = double.tryParse(totalCtrl.text.replaceAll(',', '.')) ?? 0;
+                    if (total <= 0 || merchantCtrl.text.trim().isEmpty) return;
+                    final now = DateTime.now();
+                    final plan = CasheaPlan(
+                      id: _uuid.v4(),
+                      platform: platform,
+                      merchant: merchantCtrl.text.trim(),
+                      totalUsd: total,
+                      initialPercent: initialPct,
+                      installmentCount: cuotas,
+                      purchaseDate: now,
+                      installments: CasheaPlan.generateSchedule(
+                        totalUsd: total,
+                        initialPercent: initialPct,
+                        installmentCount: cuotas,
+                        intervalDays: 14,
+                        purchaseDate: now,
+                      ),
                     );
-                Navigator.of(ctx).pop();
-              },
-              child: const Text('Crear plan'),
-            ),
-          ],
+                    ref.read(appStateProvider.notifier).addCasheaPlan(plan);
+                    Navigator.of(ctx).pop();
+                  },
+                  child: const Text('Guardar plan'),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Future<void> _showPayCasheaDialog(
-    CasheaPlan plan,
-    CasheaInstallment inst,
-  ) async {
+  void _showAddBudgetSheet() {
     final data = ref.read(appStateProvider);
-    if (data.accounts.isEmpty) return;
-    var accId = data.accounts.first.id;
-    var rateSource = plan.rateSource;
-
-    await showDialog(
+    final limitCtrl = TextEditingController();
+    var selectedCat = data.categories.firstWhere((c) => !c.isIncome);
+    showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setState) {
-          final acc = data.accounts.firstWhere((a) => a.id == accId);
-          final rate = CurrencyMath.vesPerUnit(data.rates, rateSource);
-          final eq = acc.currency == CurrencyCode.ves
-              ? Formatters.money(inst.amountUsd * rate, CurrencyCode.ves)
-              : Formatters.money(inst.amountUsd, CurrencyCode.usd);
-          return AlertDialog(
-            title: Text('Pagar ${inst.label} · ${plan.merchant}'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Monto: \$${inst.amountUsd.toStringAsFixed(2)}  ·  A descontar: $eq',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: accId,
-                  decoration: const InputDecoration(labelText: 'Desde cuenta'),
-                  items: data.accounts
-                      .map((a) => DropdownMenuItem(
-                            value: a.id,
-                            child: Text('${a.name} (${a.currency.code})'),
-                          ))
-                      .toList(),
-                  onChanged: (v) => setState(() => accId = v ?? accId),
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<RateSource>(
-                  initialValue: rateSource,
-                  decoration: const InputDecoration(labelText: 'Tasa del pago'),
-                  items: RateSource.values
-                      .map((s) =>
-                          DropdownMenuItem(value: s, child: Text(s.shortLabel)))
-                      .toList(),
-                  onChanged: (v) => setState(() => rateSource = v ?? rateSource),
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('Cancelar'),
+        builder: (ctx, setS) => Padding(
+          padding: EdgeInsets.fromLTRB(18, 16, 18, MediaQuery.of(ctx).viewInsets.bottom + 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Nuevo presupuesto', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: EpColors.text(ctx))),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: data.categories.where((c) => !c.isIncome && c.id != 'cat_transfer').map((c) {
+                  return ChoiceChip(
+                    label: Text(c.name),
+                    selected: selectedCat.id == c.id,
+                    onSelected: (_) => setS(() => selectedCat = c),
+                  );
+                }).toList(),
               ),
-              FilledButton(
+              const SizedBox(height: 12),
+              TextField(
+                controller: limitCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(hintText: 'Límite mensual (USD)'),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () {
+                    final lim = double.tryParse(limitCtrl.text.replaceAll(',', '.')) ?? 0;
+                    if (lim <= 0) return;
+                    ref.read(appStateProvider.notifier).addBudget(
+                          Budget(
+                            id: _uuid.v4(),
+                            name: selectedCat.name,
+                            categoryId: selectedCat.id,
+                            limitAmount: lim,
+                            currency: CurrencyCode.usd,
+                            period: BudgetPeriod.monthly,
+                          ),
+                        );
+                    Navigator.of(ctx).pop();
+                  },
+                  child: const Text('Crear presupuesto'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showAddGoalSheet() {
+    final nameCtrl = TextEditingController();
+    final targetCtrl = TextEditingController();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(18, 16, 18, MediaQuery.of(ctx).viewInsets.bottom + 22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Nueva meta', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: EpColors.text(ctx))),
+            const SizedBox(height: 12),
+            TextField(controller: nameCtrl, decoration: const InputDecoration(hintText: 'Nombre de la meta')),
+            const SizedBox(height: 10),
+            TextField(
+              controller: targetCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(hintText: 'Monto objetivo (USD)'),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
                 onPressed: () {
-                  ref.read(appStateProvider.notifier).payCasheaInstallment(
-                        planId: plan.id,
-                        installmentNumber: inst.number,
-                        accountId: accId,
-                        payCurrency: acc.currency,
-                        rateSource: rateSource,
+                  final amt = double.tryParse(targetCtrl.text.replaceAll(',', '.')) ?? 0;
+                  if (amt <= 0 || nameCtrl.text.trim().isEmpty) return;
+                  ref.read(appStateProvider.notifier).addGoal(
+                        SavingsGoal(
+                          id: _uuid.v4(),
+                          name: nameCtrl.text.trim(),
+                          targetAmount: amt,
+                          savedAmount: 0,
+                          currency: CurrencyCode.usd,
+                          colorValue: 0xFF6D4AFF,
+                          targetDate: DateTime.now().add(const Duration(days: 90)),
+                        ),
                       );
                   Navigator.of(ctx).pop();
                 },
-                child: const Text('Confirmar pago'),
+                child: const Text('Guardar meta'),
               ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  Future<void> _showAddGoal(BuildContext context) async {
-    final nameCtrl = TextEditingController();
-    final targetCtrl = TextEditingController();
-    final daysCtrl = TextEditingController(text: '90');
-    var currency = CurrencyCode.usd;
-
-    await showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setState) => AlertDialog(
-          title: const Text('Nueva meta de ahorro'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(labelText: '¿Para qué ahorras?'),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: targetCtrl,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Monto objetivo'),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<CurrencyCode>(
-                      initialValue: currency,
-                      decoration: const InputDecoration(labelText: 'Moneda'),
-                      items: CurrencyCode.values
-                          .map((c) =>
-                              DropdownMenuItem(value: c, child: Text(c.code)))
-                          .toList(),
-                      onChanged: (v) => setState(() => currency = v ?? currency),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: daysCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration:
-                          const InputDecoration(labelText: 'Plazo (días)'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final target =
-                    double.tryParse(targetCtrl.text.replaceAll(',', '.')) ?? 0;
-                final days = int.tryParse(daysCtrl.text) ?? 90;
-                if (nameCtrl.text.trim().isEmpty || target <= 0) return;
-                ref.read(appStateProvider.notifier).addGoal(
-                      SavingsGoal(
-                        id: _uuid.v4(),
-                        name: nameCtrl.text.trim(),
-                        targetAmount: target,
-                        savedAmount: 0,
-                        currency: currency,
-                        targetDate: DateTime.now().add(Duration(days: days)),
-                        colorValue: 0xFF0F766E,
-                      ),
-                    );
-                Navigator.of(ctx).pop();
-              },
-              child: const Text('Crear'),
             ),
           ],
         ),
@@ -933,156 +264,405 @@ class _PlanningScreenState extends ConsumerState<PlanningScreen> {
     );
   }
 
-  Future<void> _showContributeGoal(SavingsGoal g) async {
-    final ctrl = TextEditingController();
-    await showDialog(
+  void _showAddRecurringSheet() {
+    final titleCtrl = TextEditingController();
+    final amtCtrl = TextEditingController();
+    final data = ref.read(appStateProvider);
+    final subs = BrandCatalog.merchants
+        .where((m) => m.group == 'suscripcion' || m.group == 'servicio')
+        .toList();
+
+    showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Abonar a ${g.name}'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(labelText: 'Monto (${g.currency.code})'),
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(18, 16, 18, MediaQuery.of(ctx).viewInsets.bottom + 22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Nuevo pago fijo', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: EpColors.text(ctx))),
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 54,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: subs.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (_, i) {
+                  final m = subs[i];
+                  return GestureDetector(
+                    onTap: () => titleCtrl.text = m.name,
+                    child: BrandLogo(brandId: m.id, size: 46, radius: 13),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(controller: titleCtrl, decoration: const InputDecoration(hintText: 'Servicio (ej. Netflix, Fibex)')),
+            const SizedBox(height: 10),
+            TextField(
+              controller: amtCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(hintText: 'Monto mensual (USD)'),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: () {
+                  final amt = double.tryParse(amtCtrl.text.replaceAll(',', '.')) ?? 0;
+                  if (amt <= 0 || titleCtrl.text.trim().isEmpty) return;
+                  ref.read(appStateProvider.notifier).addRecurring(
+                        RecurringItem(
+                          id: _uuid.v4(),
+                          title: titleCtrl.text.trim(),
+                          amount: amt,
+                          currency: CurrencyCode.usd,
+                          accountId: data.accounts.first.id,
+                          categoryId: 'cat_services',
+                          intervalDays: 30,
+                          nextDueDate: DateTime.now().add(const Duration(days: 30)),
+                        ),
+                      );
+                  Navigator.of(ctx).pop();
+                },
+                child: const Text('Guardar pago fijo'),
+              ),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancelar'),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = ref.watch(appStateProvider);
+    final notifier = ref.read(appStateProvider.notifier);
+
+    return SafeArea(
+      bottom: false,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 118),
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Organiza tu mes', style: TextStyle(fontSize: 13, color: EpColors.muted(context))),
+                    Text(
+                      'Plan',
+                      style: TextStyle(fontSize: 25, fontWeight: FontWeight.w800, letterSpacing: -0.8, color: EpColors.text(context)),
+                    ),
+                  ],
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: switch (_tab) {
+                  'budgets' => _showAddBudgetSheet,
+                  'goals' => _showAddGoalSheet,
+                  'recurring' => _showAddRecurringSheet,
+                  _ => _showAddPlanSheet,
+                },
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('Nuevo'),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(99)),
+                ),
+              ),
+            ],
           ),
-          FilledButton(
-            onPressed: () {
-              final amt = double.tryParse(ctrl.text.replaceAll(',', '.')) ?? 0;
-              if (amt > 0) {
-                ref.read(appStateProvider.notifier).contributeGoal(g.id, amt);
-              }
-              Navigator.of(ctx).pop();
-            },
-            child: const Text('Abonar'),
+          const SizedBox(height: 14),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _tabPill('credits', 'Créditos'),
+                _tabPill('budgets', 'Presupuestos'),
+                _tabPill('goals', 'Metas'),
+                _tabPill('recurring', 'Fijos'),
+              ],
+            ),
           ),
+          const SizedBox(height: 14),
+          if (_tab == 'credits') ..._buildCredits(context, data, notifier),
+          if (_tab == 'budgets') ..._buildBudgets(context, data, notifier),
+          if (_tab == 'goals') ..._buildGoals(context, data, notifier),
+          if (_tab == 'recurring') ..._buildRecurring(context, data, notifier),
         ],
       ),
     );
   }
 
-  Future<void> _showAddRecurring(BuildContext context) async {
-    final data = ref.read(appStateProvider);
-    if (data.accounts.isEmpty) return;
-    final titleCtrl = TextEditingController();
-    final amtCtrl = TextEditingController();
-    var currency = CurrencyCode.usd;
-    var intervalDays = 30;
-    var isIncome = false;
-    var accId = data.accounts.first.id;
-
-    await showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setState) => AlertDialog(
-          title: const Text('Nuevo recurrente'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: titleCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Nombre',
-                    hintText: 'Ej. Internet, alquiler, sueldo…',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: amtCtrl,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'Monto'),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<CurrencyCode>(
-                        initialValue: currency,
-                        decoration: const InputDecoration(labelText: 'Moneda'),
-                        items: CurrencyCode.values
-                            .map((c) => DropdownMenuItem(
-                                  value: c,
-                                  child: Text(c.code),
-                                ))
-                            .toList(),
-                        onChanged: (v) =>
-                            setState(() => currency = v ?? currency),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: DropdownButtonFormField<int>(
-                        initialValue: intervalDays,
-                        decoration: const InputDecoration(labelText: 'Frecuencia'),
-                        items: const [
-                          DropdownMenuItem(value: 7, child: Text('Semanal')),
-                          DropdownMenuItem(value: 14, child: Text('14 días')),
-                          DropdownMenuItem(value: 15, child: Text('Quincenal')),
-                          DropdownMenuItem(value: 30, child: Text('Mensual')),
-                        ],
-                        onChanged: (v) =>
-                            setState(() => intervalDays = v ?? 30),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: accId,
-                  decoration: const InputDecoration(labelText: 'Cuenta'),
-                  items: data.accounts
-                      .map((a) => DropdownMenuItem(
-                            value: a.id,
-                            child: Text('${a.name} (${a.currency.code})'),
-                          ))
-                      .toList(),
-                  onChanged: (v) => setState(() => accId = v ?? accId),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Es un ingreso fijo'),
-                  value: isIncome,
-                  onChanged: (v) => setState(() => isIncome = v),
-                ),
-              ],
-            ),
+  Widget _tabPill(String id, String label) {
+    final active = _tab == id;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: GestureDetector(
+        onTap: () => setState(() => _tab = id),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+          decoration: BoxDecoration(
+            color: active ? EpColors.accent(context) : EpColors.card(context),
+            borderRadius: BorderRadius.circular(99),
+            border: Border.all(color: active ? EpColors.accent(context) : EpColors.line(context)),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final amt =
-                    double.tryParse(amtCtrl.text.replaceAll(',', '.')) ?? 0;
-                if (titleCtrl.text.trim().isEmpty || amt <= 0) return;
-                ref.read(appStateProvider.notifier).addRecurring(
-                      RecurringItem(
-                        id: _uuid.v4(),
-                        title: titleCtrl.text.trim(),
-                        amount: amt,
-                        currency: currency,
-                        categoryId: isIncome ? 'cat_salary' : 'cat_services',
-                        accountId: accId,
-                        intervalDays: intervalDays,
-                        nextDueDate: DateTime.now(),
-                        isIncome: isIncome,
-                      ),
-                    );
-                Navigator.of(ctx).pop();
-              },
-              child: const Text('Guardar'),
-            ),
-          ],
+          child: Text(
+            label,
+            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: active ? Colors.white : EpColors.muted(context)),
+          ),
         ),
       ),
     );
+  }
+
+  List<Widget> _buildCredits(BuildContext context, AppData data, AppStateNotifier notifier) {
+    if (data.casheaPlans.isEmpty) {
+      return [
+        EmptyStateCard(
+          icon: Icons.credit_score_rounded,
+          title: 'Sin compras en cuotas',
+          subtitle: 'Lleva el control de Cashea, Krece y Ubii en un solo lugar.',
+          actionLabel: 'Agregar compra',
+          onAction: _showAddPlanSheet,
+        ),
+      ];
+    }
+    return data.casheaPlans.map((p) {
+      final paidRatio = p.totalUsd > 0 ? (p.paidUsd / p.totalUsd).clamp(0.0, 1.0) : 0.0;
+      final next = p.nextDue;
+      return Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: EpColors.card(context),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: EpColors.line(context)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                BrandLogo(brandId: p.platform, size: 42, radius: 12),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${p.platformLabel} · ${p.merchant}',
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: EpColors.text(context)),
+                      ),
+                      Text(
+                        'Pendiente ${Formatters.money(p.remainingUsd, CurrencyCode.usd, hidden: data.hideBalances)} de ${Formatters.money(p.totalUsd, CurrencyCode.usd, hidden: data.hideBalances)}',
+                        style: TextStyle(fontSize: 12, color: EpColors.muted(context)),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => notifier.deleteCasheaPlan(p.id),
+                  icon: Icon(Icons.delete_outline_rounded, size: 18, color: EpColors.muted(context)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                value: paidRatio,
+                minHeight: 7,
+                backgroundColor: EpColors.card2(context),
+                valueColor: const AlwaysStoppedAnimation(EpColors.green),
+              ),
+            ),
+            if (next != null) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${next.label} · ${Formatters.shortDate(next.dueDate)} · ${Formatters.money(next.amountUsd, CurrencyCode.usd)}',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: EpColors.text(context)),
+                    ),
+                  ),
+                  FilledButton.tonal(
+                    onPressed: () {
+                      notifier.payCasheaInstallment(
+                        planId: p.id,
+                        installmentNumber: next.number,
+                        accountId: data.accounts.first.id,
+                        payCurrency: data.accounts.first.currency,
+                        rateSource: RateSource.bcvUsd,
+                      );
+                    },
+                    child: const Text('Pagar'),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      );
+    }).toList();
+  }
+
+  List<Widget> _buildBudgets(BuildContext context, AppData data, AppStateNotifier notifier) {
+    final now = DateTime.now();
+    final monthStart = DateTime(now.year, now.month, 1);
+    return data.budgets.map((b) {
+      final cat = notifier.categoryById(b.categoryId ?? '');
+      double spent = 0;
+      for (final tx in data.transactions) {
+        if (tx.type != TxType.expense || tx.categoryId != b.categoryId || tx.date.isBefore(monthStart)) continue;
+        spent += CurrencyMath.convert(tx.totalWithExtras, tx.currency, b.currency, data.rates, usdReference: data.defaultRateSource);
+      }
+      final ratio = b.limitAmount > 0 ? (spent / b.limitAmount).clamp(0.0, 1.0) : 0.0;
+      final over = spent >= b.limitAmount;
+      return Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(15),
+        decoration: BoxDecoration(
+          color: EpColors.card(context),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: EpColors.line(context)),
+        ),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                CategoryIconBox(iconKey: cat.iconKey, color: Color(cat.colorValue), size: 38),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(b.name, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5, color: EpColors.text(context))),
+                      Text(
+                        '${Formatters.money(spent, b.currency)} / ${Formatters.money(b.limitAmount, b.currency)}',
+                        style: tabular(TextStyle(fontSize: 12, color: EpColors.muted(context))),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  '${(ratio * 100).round()}%',
+                  style: tabular(TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: over ? EpColors.dangerColor(context) : EpColors.text(context),
+                  )),
+                ),
+                IconButton(
+                  onPressed: () => notifier.deleteBudget(b.id),
+                  icon: Icon(Icons.close_rounded, size: 17, color: EpColors.muted(context)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                value: ratio,
+                minHeight: 7,
+                backgroundColor: EpColors.card2(context),
+                valueColor: AlwaysStoppedAnimation(over ? EpColors.dangerColor(context) : Color(cat.colorValue)),
+              ),
+            ),
+          ],
+        ),
+      );
+    }).toList();
+  }
+
+  List<Widget> _buildGoals(BuildContext context, AppData data, AppStateNotifier notifier) {
+    return data.goals.map((g) {
+      final ratio = g.targetAmount > 0 ? (g.savedAmount / g.targetAmount).clamp(0.0, 1.0) : 0.0;
+      return Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(15),
+        decoration: BoxDecoration(
+          color: EpColors.card(context),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: EpColors.line(context)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(g.name, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: EpColors.text(context))),
+                      Text(
+                        '${Formatters.money(g.savedAmount, g.currency)} de ${Formatters.money(g.targetAmount, g.currency)}',
+                        style: tabular(TextStyle(fontSize: 12.5, color: EpColors.muted(context))),
+                      ),
+                    ],
+                  ),
+                ),
+                FilledButton.tonal(
+                  onPressed: () => notifier.contributeGoal(g.id, 10),
+                  child: const Text('+\$10'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                value: ratio,
+                minHeight: 7,
+                backgroundColor: EpColors.card2(context),
+                valueColor: AlwaysStoppedAnimation(EpColors.accent(context)),
+              ),
+            ),
+          ],
+        ),
+      );
+    }).toList();
+  }
+
+  List<Widget> _buildRecurring(BuildContext context, AppData data, AppStateNotifier notifier) {
+    return data.recurring.map((r) {
+      final match = BrandCatalog.matchByName(r.title);
+      return Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: EpColors.card(context),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: EpColors.line(context)),
+        ),
+        child: Row(
+          children: [
+            BrandLogo(brandId: match?.id, fallbackName: r.title, size: 42, radius: 12),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(r.title, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5, color: EpColors.text(context))),
+                  Text('Próximo: ${Formatters.shortDate(r.nextDueDate)}', style: TextStyle(fontSize: 12, color: EpColors.muted(context))),
+                ],
+              ),
+            ),
+            Text(Formatters.money(r.amount, r.currency), style: tabular(TextStyle(fontWeight: FontWeight.w800, color: EpColors.text(context)))),
+            const SizedBox(width: 8),
+            FilledButton.tonal(
+              onPressed: () => notifier.recordRecurringNow(r.id),
+              child: const Text('Anotar'),
+            ),
+          ],
+        ),
+      );
+    }).toList();
   }
 }
