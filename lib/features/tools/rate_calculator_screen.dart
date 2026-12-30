@@ -147,10 +147,11 @@ class _RateCalculatorScreenState extends ConsumerState<RateCalculatorScreen> {
                   _ResultRow('Euros (EUR)', inEur, CurrencyCode.eur),
                   const SizedBox(height: 6),
                   Text(
-                    'Brecha P2P vs BCV: ${Formatters.percent(data.rates.gapPercent)} · Tasa usada: ${Formatters.rate(CurrencyMath.vesPerUnit(data.rates, _rateSource))}',
+                    'Brecha P2P vs BCV: ${Formatters.percent(data.rates.gapPercent)} · Tasa usada: ${Formatters.rate(CurrencyMath.vesPerUnit(data.rates, _rateSource))}\n'
+                    'USD/EUR: ${(data.rates.bcvEur > 0 ? data.rates.bcvUsd / data.rates.bcvEur : 0).toStringAsFixed(3)} · 1 EUR = ${data.rates.eurToUsdRatio.toStringAsFixed(3)} USD',
                     style: TextStyle(
                       fontSize: 11.5,
-                      color: cs.onSurface.withValues(alpha: 0.6),
+                      color: cs.onSurface.withValues(alpha: 0.65),
                     ),
                   ),
                 ],

@@ -2,6 +2,7 @@ import 'package:easy_pocket/core/services/backup_service.dart';
 import 'package:easy_pocket/core/services/security_service.dart';
 import 'package:easy_pocket/core/utils/currency_math.dart';
 import 'package:easy_pocket/core/utils/formatters.dart';
+import 'package:easy_pocket/core/utils/smart_categorizer.dart';
 import 'package:easy_pocket/data/database/seed_data.dart';
 import 'package:easy_pocket/data/models/cashea_plan.dart';
 import 'package:easy_pocket/data/models/enums.dart';
@@ -135,5 +136,46 @@ void main() {
     expect(parsed[0].amount, 15.50);
     expect(parsed[1].type, TxType.income);
     expect(parsed[1].currency, CurrencyCode.usdt);
+  });
+
+  test('SmartCategorizer suggests categories from merchants, rules, and history', () {
+    final data = SeedData.createInitial();
+    expect(
+      SmartCategorizer.suggestCategory(
+        text: 'Farmatodo vitaminas',
+        type: TxType.expense,
+        categories: data.categories,
+        history: data.transactions,
+      ),
+      'cat_health',
+    );
+    expect(
+      SmartCategorizer.suggestCategory(
+        text: 'gasolina',
+        type: TxType.expense,
+        categories: data.categories,
+        history: data.transactions,
+      ),
+      'cat_transport',
+    );
+    expect(
+      SmartCategorizer.suggestCategory(
+        text: 'pago cliente diseño',
+        type: TxType.income,
+        categories: data.categories,
+        history: data.transactions,
+      ),
+      'cat_freelance',
+    );
+  });
+
+  test('AppData migrates legacy single shoppingList into shoppingLists and preserves autoRecord', () {
+    final initial = SeedData.createInitial();
+    final json = initial.toJson();
+    json.remove('shoppingLists');
+    final restored = AppData.fromJson(json);
+    expect(restored.shoppingLists.length, 1);
+    expect(restored.shoppingLists.first.items.length, initial.shoppingList.length);
+    expect(restored.recurring.any((r) => r.autoRecord), isTrue);
   });
 }

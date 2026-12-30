@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:uuid/uuid.dart';
 
 import '../core/constants/brand_catalog.dart';
@@ -7,6 +8,7 @@ import '../core/theme/app_theme.dart';
 import '../core/utils/alerts_engine.dart';
 import '../core/utils/currency_math.dart';
 import '../core/utils/formatters.dart';
+import '../core/utils/smart_categorizer.dart';
 import '../data/models/account.dart';
 import '../data/models/enums.dart';
 import '../data/models/transaction.dart';
@@ -38,8 +40,10 @@ class _ParsedVoice {
   final String categoryName;
   final String? merchantId;
   final String title;
+  final String raw;
+  bool selected = true;
 
-  const _ParsedVoice({
+  _ParsedVoice({
     required this.type,
     required this.amount,
     required this.account,
@@ -47,6 +51,7 @@ class _ParsedVoice {
     required this.categoryName,
     this.merchantId,
     required this.title,
+    required this.raw,
   });
 }
 
@@ -62,15 +67,24 @@ class _VoiceSheet extends ConsumerStatefulWidget {
 class _VoiceSheetState extends ConsumerState<_VoiceSheet>
     with SingleTickerProviderStateMixin {
   late final AnimationController _pulse;
-  bool _listening = true;
+  final stt.SpeechToText _speech = stt.SpeechToText();
+  bool _speechReady = false;
+  bool _isRecording = false;
+  bool _bulkMode = false;
+  String _micHint = 'Toca el micrófono o escribe lo que gastaste';
   String _phrase = '';
-  _ParsedVoice? _parsed;
+  List<_ParsedVoice> _items = [];
   final _textCtrl = TextEditingController();
 
-  static const _samples = [
+  static const _singleSamples = [
     'Gasté 5000 en Banesco en mercado',
     'Pagué 15 en Farmatodo con Zinli',
     'Me entraron 250 en Binance por freelance',
+  ];
+
+  static const _bulkSamples = [
+    'Gasté 15 en Farmatodo con Zinli, 8 en café y 25 en gasolina',
+    'Pagué 5000 en Banesco mercado; 7,99 en Netflix con Zinli y me entraron 200 en Binance freelance',
   ];
 
   @override
@@ -86,10 +100,92 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
   void dispose() {
     _pulse.dispose();
     _textCtrl.dispose();
+    try {
+      _speech.stop();
+    } catch (_) {}
     super.dispose();
   }
 
-  _ParsedVoice? _parse(String input) {
+  Future<void> _toggleMic() async {
+    if (_isRecording) {
+      await _speech.stop();
+      setState(() {
+        _isRecording = false;
+        _micHint = 'Listo para revisar o volver a dictar';
+      });
+      if (_textCtrl.text.trim().isNotEmpty) {
+        _applyPhrase(_textCtrl.text.trim());
+      }
+      return;
+    }
+
+    try {
+      if (!_speechReady) {
+        _speechReady = await _speech.initialize(
+          onStatus: (status) {
+            if (!mounted) return;
+            if (status == 'done' || status == 'notListening') {
+              setState(() => _isRecording = false);
+              if (_textCtrl.text.trim().isNotEmpty && _items.isEmpty) {
+                _applyPhrase(_textCtrl.text.trim());
+              }
+            }
+          },
+          onError: (_) {
+            if (!mounted) return;
+            setState(() {
+              _isRecording = false;
+              _micHint = 'No se detectó micrófono; puedes escribir o probar un ejemplo.';
+            });
+          },
+        );
+      }
+
+      if (!_speechReady) {
+        setState(() {
+          _micHint = 'Micrófono no disponible aquí; escribe la frase o usa un ejemplo.';
+        });
+        return;
+      }
+
+      setState(() {
+        _isRecording = true;
+        _micHint = 'Escuchando… toca de nuevo para terminar';
+      });
+      await _speech.listen(
+        listenOptions: stt.SpeechListenOptions(localeId: 'es_VE'),
+        onResult: (result) {
+          if (!mounted) return;
+          setState(() {
+            _textCtrl.text = result.recognizedWords;
+          });
+          if (result.finalResult && result.recognizedWords.trim().isNotEmpty) {
+            _applyPhrase(result.recognizedWords.trim());
+          }
+        },
+      );
+    } catch (_) {
+      setState(() {
+        _isRecording = false;
+        _micHint = 'Micrófono no disponible aquí; escribe la frase o usa un ejemplo.';
+      });
+    }
+  }
+
+  /// Splits bulk phrases by comma, semicolon, newline, or Spanish " y " before a verb/number.
+  List<String> _splitClauses(String raw) {
+    final cleaned = raw.trim();
+    if (cleaned.isEmpty) return const [];
+    final parts = cleaned
+        .split(RegExp(r'\s*[;\n]+\s*|\s*,\s*(?=(?:y\s+)?(?:gast|pag|compr|entr|cobr|recib|\d))|\s+y\s+(?=(?:gast|pag|compr|entr|cobr|recib|me\s+entr|\d))', caseSensitive: false))
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (parts.length > 1) return parts;
+    return [cleaned];
+  }
+
+  _ParsedVoice? _parseClause(String input, Account? fallbackAccount) {
     final lower = input.toLowerCase();
     final numMatch = RegExp(r'(\d+(?:[.,]\d{1,2})?)').firstMatch(input);
     if (numMatch == null) return null;
@@ -98,15 +194,17 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
     if (amt <= 0) return null;
 
     final isIncome = lower.contains('entraron') ||
+        lower.contains('entró') ||
         lower.contains('cobré') ||
         lower.contains('cobre') ||
         lower.contains('recibí') ||
         lower.contains('recibi') ||
         lower.contains('sueldo') ||
+        lower.contains('quincena') ||
         lower.contains('pagaron');
 
     final data = ref.read(appStateProvider);
-    Account account = data.accounts.first;
+    Account account = fallbackAccount ?? data.accounts.first;
     for (final a in data.accounts) {
       if (lower.contains(a.name.toLowerCase())) {
         account = a;
@@ -123,71 +221,99 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
       merchantId = matchedMerchant.id;
     }
 
-    String catId = isIncome ? 'cat_freelance' : 'cat_market';
-    if (lower.contains('farmacia') || lower.contains('farmatodo') || lower.contains('salud')) {
-      catId = 'cat_health';
-    } else if (lower.contains('netflix') || lower.contains('spotify') || lower.contains('servicio')) {
-      catId = 'cat_services';
-    } else if (lower.contains('comida') || lower.contains('almuerzo') || lower.contains('cafe') || lower.contains('café')) {
-      catId = 'cat_food';
-    } else if (lower.contains('uber') || lower.contains('taxi') || lower.contains('transporte')) {
-      catId = 'cat_transport';
-    } else if (lower.contains('sueldo') || lower.contains('quincena')) {
-      catId = 'cat_salary';
-    } else if (lower.contains('remesa')) {
-      catId = 'cat_remittance';
-    }
-
+    final type = isIncome ? TxType.income : TxType.expense;
+    final suggestedCatId = SmartCategorizer.suggestCategory(
+      text: input,
+      type: type,
+      categories: data.categories,
+      history: data.transactions,
+      merchantId: merchantId,
+    );
     final cat = data.categories.firstWhere(
-      (c) => c.id == catId,
-      orElse: () => data.categories.first,
+      (c) => c.id == suggestedCatId,
+      orElse: () => data.categories.firstWhere(
+        (c) => c.isIncome == isIncome && c.id != 'cat_transfer',
+        orElse: () => data.categories.first,
+      ),
     );
 
+    // Build a clean short title when there's no exact merchant match
+    var title = matchedMerchant != null && merchantId != null
+        ? matchedMerchant.name
+        : cat.name;
+    if (merchantId == null) {
+      final afterEn = RegExp(r'\ben\s+([a-záéíóúñ\s]{3,22})$', caseSensitive: false)
+          .firstMatch(input.trim());
+      if (afterEn != null) {
+        final cand = afterEn.group(1)!.trim();
+        if (!data.accounts.any((a) => a.name.toLowerCase() == cand.toLowerCase())) {
+          title = '${cand[0].toUpperCase()}${cand.substring(1)}';
+        }
+      }
+    }
+
     return _ParsedVoice(
-      type: isIncome ? TxType.income : TxType.expense,
+      type: type,
       amount: amt,
       account: account,
       categoryId: cat.id,
       categoryName: cat.name,
       merchantId: merchantId,
-      title: matchedMerchant != null && merchantId != null
-          ? matchedMerchant.name
-          : cat.name,
+      title: title,
+      raw: input,
     );
   }
 
   void _applyPhrase(String phrase) {
+    final clauses = _splitClauses(phrase);
+    final parsedList = <_ParsedVoice>[];
+    Account? lastAccount;
+    for (final c in clauses) {
+      final p = _parseClause(c, lastAccount);
+      if (p != null) {
+        parsedList.add(p);
+        lastAccount = p.account;
+      }
+    }
     setState(() {
       _phrase = phrase;
-      _listening = false;
-      _parsed = _parse(phrase);
+      _isRecording = false;
+      _items = parsedList;
+      if (parsedList.length > 1) _bulkMode = true;
     });
   }
 
-  Future<void> _save() async {
-    final p = _parsed;
-    if (p == null) return;
+  Future<void> _saveSelected() async {
+    final chosen = _items.where((i) => i.selected).toList();
+    if (chosen.isEmpty) return;
     final data = ref.read(appStateProvider);
-    final rateSrc = p.account.currency == CurrencyCode.usdt
-        ? RateSource.usdtP2p
-        : data.defaultRateSource;
-    final tx = MoneyTransaction(
-      id: _uuid.v4(),
-      type: p.type,
-      title: p.title,
-      note: 'Dictado: $_phrase',
-      accountId: p.account.id,
-      categoryId: p.categoryId,
-      merchantId: p.merchantId,
-      amount: p.amount,
-      currency: p.account.currency,
-      rateSource: rateSrc,
-      rateUsed: CurrencyMath.vesPerUnit(data.rates, rateSrc),
-      date: DateTime.now(),
-    );
-    await ref.read(appStateProvider.notifier).addTransaction(tx);
-    if (p.type == TxType.expense) {
-      final alerts = AlertsEngine.evaluate(ref.read(appStateProvider), justAdded: tx);
+    final txs = chosen.map((p) {
+      final rateSrc = p.account.currency == CurrencyCode.usdt
+          ? RateSource.usdtP2p
+          : data.defaultRateSource;
+      return MoneyTransaction(
+        id: _uuid.v4(),
+        type: p.type,
+        title: p.title,
+        note: 'Dictado: ${p.raw}',
+        accountId: p.account.id,
+        categoryId: p.categoryId,
+        merchantId: p.merchantId,
+        amount: p.amount,
+        currency: p.account.currency,
+        rateSource: rateSrc,
+        rateUsed: CurrencyMath.vesPerUnit(data.rates, rateSrc),
+        date: DateTime.now(),
+      );
+    }).toList();
+
+    await ref.read(appStateProvider.notifier).addTransactionsBulk(txs);
+    final lastExpense = txs.where((t) => t.type == TxType.expense).lastOrNull;
+    if (lastExpense != null) {
+      final alerts = AlertsEngine.evaluate(
+        ref.read(appStateProvider),
+        justAdded: lastExpense,
+      );
       if (alerts.isNotEmpty) widget.onAlert?.call(alerts.first);
     }
     if (mounted) Navigator.of(context).pop();
@@ -195,8 +321,14 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
 
   @override
   Widget build(BuildContext context) {
+    final selectedCount = _items.where((i) => i.selected).length;
+    final samples = _bulkMode ? _bulkSamples : _singleSamples;
+
     return Container(
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.9,
+      ),
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 22),
       decoration: BoxDecoration(
         color: EpColors.card(context),
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
@@ -213,12 +345,12 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
               borderRadius: BorderRadius.circular(99),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
                 child: Text(
-                  'Dictar por voz',
+                  _bulkMode ? 'Dictado masivo' : 'Dictar por voz',
                   style: TextStyle(
                     fontSize: 19,
                     fontWeight: FontWeight.w800,
@@ -232,49 +364,76 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          if (_listening || _parsed == null) ...[
-            AnimatedBuilder(
-              animation: _pulse,
-              builder: (_, _) {
-                final s = 1.0 + (_pulse.value * 0.14);
-                return Transform.scale(
-                  scale: s,
-                  child: Container(
-                    width: 82,
-                    height: 82,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF8B6EFF), Color(0xFF6D4AFF)],
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: EpColors.violet.withValues(alpha: 0.45),
-                          blurRadius: 28,
-                          spreadRadius: 4,
-                        ),
-                      ],
-                    ),
-                    child: const Icon(Icons.mic_rounded, color: Colors.white, size: 36),
-                  ),
-                );
-              },
+          if (_items.isEmpty) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: EpColors.card2(context),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  _modeTab(false, 'Un movimiento'),
+                  _modeTab(true, 'Varios a la vez'),
+                ],
+              ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 18),
+            GestureDetector(
+              onTap: _toggleMic,
+              child: AnimatedBuilder(
+                animation: _pulse,
+                builder: (_, _) {
+                  final s = _isRecording ? 1.0 + (_pulse.value * 0.16) : 1.0;
+                  return Transform.scale(
+                    scale: s,
+                    child: Container(
+                      width: 82,
+                      height: 82,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          colors: _isRecording
+                              ? const [Color(0xFFF87171), Color(0xFFEF4444)]
+                              : const [Color(0xFF8B6EFF), Color(0xFF6D4AFF)],
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: (_isRecording ? EpColors.red : EpColors.violet)
+                                .withValues(alpha: 0.45),
+                            blurRadius: 28,
+                            spreadRadius: 4,
+                          ),
+                        ],
+                      ),
+                      child: Icon(
+                        _isRecording ? Icons.stop_rounded : Icons.mic_rounded,
+                        color: Colors.white,
+                        size: 36,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 12),
             Text(
-              'Di algo como "Gasté 5000 en Banesco en mercado"',
+              _micHint,
               textAlign: TextAlign.center,
-              style: TextStyle(color: EpColors.muted(context), fontSize: 13.5),
+              style: TextStyle(color: EpColors.muted(context), fontSize: 13),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _textCtrl,
+              maxLines: _bulkMode ? 3 : 1,
               onSubmitted: (v) {
                 if (v.trim().isNotEmpty) _applyPhrase(v.trim());
               },
               decoration: InputDecoration(
-                hintText: 'O escribe la frase aquí…',
+                hintText: _bulkMode
+                    ? 'Separa por comas: "15 Farmatodo, 8 café, 25 gasolina"'
+                    : 'Ej. "Gasté 5000 en Banesco en mercado"',
                 suffixIcon: IconButton(
                   icon: Icon(Icons.arrow_forward_rounded, color: EpColors.accent(context)),
                   onPressed: () {
@@ -290,7 +449,7 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
               spacing: 8,
               runSpacing: 8,
               alignment: WrapAlignment.center,
-              children: _samples
+              children: samples
                   .map(
                     (s) => ActionChip(
                       label: Text(s, style: const TextStyle(fontSize: 12)),
@@ -300,125 +459,156 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
                   .toList(),
             ),
           ] else ...[
+            const SizedBox(height: 4),
             Text(
               '"$_phrase"',
               textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontStyle: FontStyle.italic,
                 color: EpColors.muted(context),
-                fontSize: 14,
+                fontSize: 13,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: _items.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 8),
+                itemBuilder: (ctx, i) {
+                  final p = _items[i];
+                  return Container(
+                    padding: const EdgeInsets.all(13),
+                    decoration: BoxDecoration(
+                      color: EpColors.card2(context),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: p.selected ? EpColors.accent(context) : EpColors.line(context),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        if (_items.length > 1)
+                          Checkbox(
+                            value: p.selected,
+                            onChanged: (v) => setState(() => p.selected = v ?? false),
+                          ),
+                        p.merchantId != null
+                            ? BrandLogo(brandId: p.merchantId, size: 38, radius: 11)
+                            : const CategoryIconBox(iconKey: 'market', color: EpColors.green, size: 38),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                p.title,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 14.5,
+                                  color: EpColors.text(context),
+                                ),
+                              ),
+                              Text(
+                                '${p.categoryName} · ${p.account.name} (${p.account.currency.code})',
+                                style: TextStyle(fontSize: 12, color: EpColors.muted(context)),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Text(
+                          '${p.type == TxType.income ? '+' : '-'}${MoneyFormat.format(p.amount, p.account.currency)}',
+                          style: tabular(TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                            color: p.type == TxType.income
+                                ? EpColors.incomeColor(context)
+                                : EpColors.text(context),
+                          )),
+                        ),
+                      ],
+                    ),
+                  );
+                },
               ),
             ),
             const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.all(15),
-              decoration: BoxDecoration(
-                color: EpColors.card2(context),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: EpColors.line(context)),
-              ),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      _parsed!.merchantId != null
-                          ? BrandLogo(brandId: _parsed!.merchantId, size: 42, radius: 12)
-                          : const CategoryIconBox(iconKey: 'market', color: EpColors.green, size: 42),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _parsed!.title,
-                              style: TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 15.5,
-                                color: EpColors.text(context),
-                              ),
-                            ),
-                            Text(
-                              _parsed!.type == TxType.income ? 'Ingreso' : 'Gasto',
-                              style: TextStyle(fontSize: 12.5, color: EpColors.muted(context)),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Text(
-                        '${_parsed!.type == TxType.income ? '+' : '-'}${MoneyFormat.format(_parsed!.amount, _parsed!.account.currency)}',
-                        style: tabular(TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 18,
-                          color: _parsed!.type == TxType.income
-                              ? EpColors.incomeColor(context)
-                              : EpColors.text(context),
-                        )),
-                      ),
-                    ],
-                  ),
-                  Divider(height: 22, color: EpColors.line(context)),
-                  Row(
-                    children: [
-                      Text('Cuenta', style: TextStyle(color: EpColors.muted(context), fontSize: 13)),
-                      const Spacer(),
-                      BrandLogo(
-                        brandId: _parsed!.account.brandId,
-                        fallbackName: _parsed!.account.name,
-                        size: 22,
-                        radius: 6,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '${_parsed!.account.name} · ${_parsed!.account.currency.code}',
-                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: EpColors.text(context)),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
             Row(
               children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () {
-                      final p = _parsed!;
-                      Navigator.of(context).pop();
-                      showTransactionSheet(
-                        context,
-                        initialType: p.type,
-                        initialStep: p.type == TxType.expense ? 3 : 2,
-                        preselectedAccountId: p.account.id,
-                        preselectedCategoryId: p.categoryId,
-                        preselectedMerchantId: p.merchantId,
-                        preselectedAmount: p.amount,
-                        preselectedTitle: p.title,
-                        onAlert: widget.onAlert,
-                      );
-                    },
-                    child: const Text('Editar'),
+                if (_items.length == 1)
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () {
+                        final p = _items.first;
+                        Navigator.of(context).pop();
+                        showTransactionSheet(
+                          context,
+                          initialType: p.type,
+                          initialStep: p.type == TxType.expense ? 3 : 2,
+                          preselectedAccountId: p.account.id,
+                          preselectedCategoryId: p.categoryId,
+                          preselectedMerchantId: p.merchantId,
+                          preselectedAmount: p.amount,
+                          preselectedTitle: p.title,
+                          onAlert: widget.onAlert,
+                        );
+                      },
+                      child: const Text('Editar'),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 10),
+                if (_items.length == 1) const SizedBox(width: 10),
                 Expanded(
                   flex: 2,
                   child: FilledButton(
-                    onPressed: _save,
-                    child: Text(_parsed!.type == TxType.income ? 'Guardar ingreso' : 'Guardar gasto'),
+                    onPressed: selectedCount > 0 ? _saveSelected : null,
+                    child: Text(
+                      _items.length > 1
+                          ? 'Guardar $selectedCount movimientos'
+                          : (_items.first.type == TxType.income
+                              ? 'Guardar ingreso'
+                              : 'Guardar gasto'),
+                    ),
                   ),
                 ),
               ],
             ),
             TextButton(
               onPressed: () => setState(() {
-                _parsed = null;
-                _listening = true;
+                _items = [];
+                _textCtrl.clear();
               }),
               child: Text('Dictar otro', style: TextStyle(color: EpColors.muted(context))),
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _modeTab(bool bulk, String label) {
+    final active = _bulkMode == bulk;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _bulkMode = bulk),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? EpColors.accent(context) : Colors.transparent,
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: active ? Colors.white : EpColors.muted(context),
+            ),
+          ),
+        ),
       ),
     );
   }

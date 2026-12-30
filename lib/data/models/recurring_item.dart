@@ -11,6 +11,7 @@ class RecurringItem {
   final DateTime nextDueDate;
   final bool isIncome;
   final bool active;
+  final bool autoRecord; // true = scheduled automatic entry on due date; false = manual quick-record
 
   const RecurringItem({
     required this.id,
@@ -23,6 +24,7 @@ class RecurringItem {
     required this.nextDueDate,
     this.isIncome = false,
     this.active = true,
+    this.autoRecord = false,
   });
 
   String get cadenceLabel {
@@ -44,6 +46,7 @@ class RecurringItem {
     DateTime? nextDueDate,
     bool? isIncome,
     bool? active,
+    bool? autoRecord,
   }) {
     return RecurringItem(
       id: id ?? this.id,
@@ -56,6 +59,7 @@ class RecurringItem {
       nextDueDate: nextDueDate ?? this.nextDueDate,
       isIncome: isIncome ?? this.isIncome,
       active: active ?? this.active,
+      autoRecord: autoRecord ?? this.autoRecord,
     );
   }
 
@@ -70,6 +74,7 @@ class RecurringItem {
         'nextDueDate': nextDueDate.toIso8601String(),
         'isIncome': isIncome,
         'active': active,
+        'autoRecord': autoRecord,
       };
 
   factory RecurringItem.fromJson(Map<String, dynamic> json) => RecurringItem(
@@ -83,5 +88,6 @@ class RecurringItem {
         nextDueDate: DateTime.parse(json['nextDueDate'] as String),
         isIncome: (json['isIncome'] as bool?) ?? false,
         active: (json['active'] as bool?) ?? true,
+        autoRecord: (json['autoRecord'] as bool?) ?? false,
       );
 }

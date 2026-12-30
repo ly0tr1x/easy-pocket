@@ -201,6 +201,18 @@ IconData categoryIconData(String key) => switch (key) {
       'freelance' => Icons.laptop_mac_rounded,
       'remittance' => Icons.public_rounded,
       'gift' => Icons.card_giftcard_rounded,
+      'pet' => Icons.pets_rounded,
+      'gym' => Icons.fitness_center_rounded,
+      'baby' => Icons.child_friendly_rounded,
+      'tech' => Icons.devices_rounded,
+      'coffee' => Icons.local_cafe_rounded,
+      'music' => Icons.music_note_rounded,
+      'movie' => Icons.movie_rounded,
+      'flight' => Icons.flight_rounded,
+      'savings' => Icons.savings_rounded,
+      'work' => Icons.work_rounded,
+      'car' => Icons.local_gas_station_rounded,
+      'beauty' => Icons.spa_rounded,
       _ => Icons.category_rounded,
     };
 

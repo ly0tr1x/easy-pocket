@@ -271,66 +271,126 @@ class _PlanningScreenState extends ConsumerState<PlanningScreen> {
     final subs = BrandCatalog.merchants
         .where((m) => m.group == 'suscripcion' || m.group == 'servicio')
         .toList();
+    var autoRecord = true;
+    var intervalDays = 30;
+    var accountId = data.accounts.first.id;
+    var nextDue = DateTime.now().add(const Duration(days: 30));
 
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(18, 16, 18, MediaQuery.of(ctx).viewInsets.bottom + 22),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Nuevo pago fijo', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: EpColors.text(ctx))),
-            const SizedBox(height: 10),
-            SizedBox(
-              height: 54,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: subs.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (_, i) {
-                  final m = subs[i];
-                  return GestureDetector(
-                    onTap: () => titleCtrl.text = m.name,
-                    child: BrandLogo(brandId: m.id, size: 46, radius: 13),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(controller: titleCtrl, decoration: const InputDecoration(hintText: 'Servicio (ej. Netflix, Fibex)')),
-            const SizedBox(height: 10),
-            TextField(
-              controller: amtCtrl,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(hintText: 'Monto mensual (USD)'),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: () {
-                  final amt = double.tryParse(amtCtrl.text.replaceAll(',', '.')) ?? 0;
-                  if (amt <= 0 || titleCtrl.text.trim().isEmpty) return;
-                  ref.read(appStateProvider.notifier).addRecurring(
-                        RecurringItem(
-                          id: _uuid.v4(),
-                          title: titleCtrl.text.trim(),
-                          amount: amt,
-                          currency: CurrencyCode.usd,
-                          accountId: data.accounts.first.id,
-                          categoryId: 'cat_services',
-                          intervalDays: 30,
-                          nextDueDate: DateTime.now().add(const Duration(days: 30)),
-                        ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Padding(
+          padding: EdgeInsets.fromLTRB(18, 16, 18, MediaQuery.of(ctx).viewInsets.bottom + 22),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Nuevo pago fijo', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: EpColors.text(ctx))),
+                const SizedBox(height: 10),
+                SizedBox(
+                  height: 54,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: subs.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (_, i) {
+                      final m = subs[i];
+                      return GestureDetector(
+                        onTap: () => setS(() => titleCtrl.text = m.name),
+                        child: BrandLogo(brandId: m.id, size: 46, radius: 13),
                       );
-                  Navigator.of(ctx).pop();
-                },
-                child: const Text('Guardar pago fijo'),
-              ),
+                    },
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(controller: titleCtrl, decoration: const InputDecoration(hintText: 'Servicio (ej. Netflix, Fibex)')),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: amtCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(hintText: 'Monto (USD)'),
+                ),
+                const SizedBox(height: 12),
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Rápido (manual)')),
+                    ButtonSegment(value: true, label: Text('Programado (auto)')),
+                  ],
+                  selected: {autoRecord},
+                  onSelectionChanged: (s) => setS(() => autoRecord = s.first),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        initialValue: intervalDays,
+                        decoration: const InputDecoration(labelText: 'Frecuencia'),
+                        items: const [
+                          DropdownMenuItem(value: 7, child: Text('Semanal')),
+                          DropdownMenuItem(value: 15, child: Text('Quincenal')),
+                          DropdownMenuItem(value: 30, child: Text('Mensual')),
+                        ],
+                        onChanged: (v) => setS(() => intervalDays = v ?? 30),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          final picked = await showDatePicker(
+                            context: ctx,
+                            initialDate: nextDue,
+                            firstDate: DateTime.now().subtract(const Duration(days: 30)),
+                            lastDate: DateTime.now().add(const Duration(days: 365)),
+                          );
+                          if (picked != null) setS(() => nextDue = picked);
+                        },
+                        icon: const Icon(Icons.event_rounded, size: 16),
+                        label: Text(Formatters.shortDate(nextDue)),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: accountId,
+                  decoration: const InputDecoration(labelText: 'Cuenta'),
+                  items: data.accounts
+                      .map((a) => DropdownMenuItem(value: a.id, child: Text('${a.name} (${a.currency.code})')))
+                      .toList(),
+                  onChanged: (v) => setS(() => accountId = v ?? accountId),
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () {
+                      final amt = double.tryParse(amtCtrl.text.replaceAll(',', '.')) ?? 0;
+                      if (amt <= 0 || titleCtrl.text.trim().isEmpty) return;
+                      ref.read(appStateProvider.notifier).addRecurring(
+                            RecurringItem(
+                              id: _uuid.v4(),
+                              title: titleCtrl.text.trim(),
+                              amount: amt,
+                              currency: CurrencyCode.usd,
+                              accountId: accountId,
+                              categoryId: 'cat_services',
+                              intervalDays: intervalDays,
+                              nextDueDate: nextDue,
+                              autoRecord: autoRecord,
+                            ),
+                          );
+                      Navigator.of(ctx).pop();
+                    },
+                    child: Text(autoRecord ? 'Programar pago' : 'Guardar pago rápido'),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -631,7 +691,10 @@ class _PlanningScreenState extends ConsumerState<PlanningScreen> {
   }
 
   List<Widget> _buildRecurring(BuildContext context, AppData data, AppStateNotifier notifier) {
-    return data.recurring.map((r) {
+    final scheduled = data.recurring.where((r) => r.autoRecord).toList();
+    final manual = data.recurring.where((r) => !r.autoRecord).toList();
+
+    Widget buildCard(RecurringItem r) {
       final match = BrandCatalog.matchByName(r.title);
       return Container(
         margin: const EdgeInsets.only(bottom: 10),
@@ -641,28 +704,101 @@ class _PlanningScreenState extends ConsumerState<PlanningScreen> {
           borderRadius: BorderRadius.circular(20),
           border: Border.all(color: EpColors.line(context)),
         ),
-        child: Row(
+        child: Column(
           children: [
-            BrandLogo(brandId: match?.id, fallbackName: r.title, size: 42, radius: 12),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(r.title, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5, color: EpColors.text(context))),
-                  Text('Próximo: ${Formatters.shortDate(r.nextDueDate)}', style: TextStyle(fontSize: 12, color: EpColors.muted(context))),
-                ],
-              ),
+            Row(
+              children: [
+                BrandLogo(brandId: match?.id, fallbackName: r.title, size: 42, radius: 12),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(r.title, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5, color: EpColors.text(context))),
+                      Text(
+                        '${r.cadenceLabel} · próximo ${Formatters.shortDate(r.nextDueDate)}',
+                        style: TextStyle(fontSize: 12, color: EpColors.muted(context)),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(Formatters.money(r.amount, r.currency), style: tabular(TextStyle(fontWeight: FontWeight.w800, color: EpColors.text(context)))),
+              ],
             ),
-            Text(Formatters.money(r.amount, r.currency), style: tabular(TextStyle(fontWeight: FontWeight.w800, color: EpColors.text(context)))),
-            const SizedBox(width: 8),
-            FilledButton.tonal(
-              onPressed: () => notifier.recordRecurringNow(r.id),
-              child: const Text('Anotar'),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                GestureDetector(
+                  onTap: () => notifier.toggleRecurringAutoRecord(r.id, !r.autoRecord),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: (r.autoRecord ? EpColors.green : EpColors.muted(context)).withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          r.autoRecord ? Icons.schedule_rounded : Icons.bolt_rounded,
+                          size: 14,
+                          color: r.autoRecord ? EpColors.green : EpColors.muted(context),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          r.autoRecord ? 'Automático' : 'Manual rápido',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: r.autoRecord ? EpColors.green : EpColors.muted(context),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => notifier.deleteRecurring(r.id),
+                  icon: Icon(Icons.delete_outline_rounded, size: 18, color: EpColors.muted(context)),
+                ),
+                const SizedBox(width: 4),
+                FilledButton.tonal(
+                  onPressed: () => notifier.recordRecurringNow(r.id),
+                  child: const Text('Anotar'),
+                ),
+              ],
             ),
           ],
         ),
       );
-    }).toList();
+    }
+
+    if (data.recurring.isEmpty) {
+      return [
+        EmptyStateCard(
+          icon: Icons.repeat_rounded,
+          title: 'Sin pagos fijos',
+          subtitle: 'Programa suscripciones y servicios automáticos o de registro rápido.',
+          actionLabel: 'Agregar pago fijo',
+          onAction: _showAddRecurringSheet,
+        ),
+      ];
+    }
+
+    return [
+      if (scheduled.isNotEmpty) ...[
+        SectionHeader(title: 'Programados (automáticos)'),
+        const SizedBox(height: 8),
+        ...scheduled.map(buildCard),
+        const SizedBox(height: 8),
+      ],
+      if (manual.isNotEmpty) ...[
+        SectionHeader(title: 'Registro rápido (manuales)'),
+        const SizedBox(height: 8),
+        ...manual.map(buildCard),
+      ],
+    ];
   }
 }

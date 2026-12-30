@@ -48,12 +48,14 @@ class AppData {
   final List<RecurringItem> recurring;
   final List<CasheaPlan> casheaPlans;
   final List<DebtItem> debts;
-  final List<ShoppingItem> shoppingList;
+  final List<ShoppingItem> shoppingList; // legacy mirror of active list
+  final List<ShoppingListGroup> shoppingLists;
+  final String activeShoppingListId;
   final List<SharedGroup> sharedGroups;
   final List<String> calcHistory;
 
   const AppData({
-    this.schemaVersion = 2,
+    this.schemaVersion = 3,
     required this.rates,
     required this.rateHistory,
     this.displayCurrency = CurrencyCode.usd,
@@ -93,9 +95,19 @@ class AppData {
     required this.casheaPlans,
     required this.debts,
     required this.shoppingList,
+    this.shoppingLists = const [],
+    this.activeShoppingListId = '',
     required this.sharedGroups,
     this.calcHistory = const [],
   });
+
+  ShoppingListGroup? get activeShoppingList {
+    if (shoppingLists.isEmpty) return null;
+    return shoppingLists.firstWhere(
+      (l) => l.id == activeShoppingListId,
+      orElse: () => shoppingLists.first,
+    );
+  }
 
   AppData copyWith({
     RateSnapshot? rates,
@@ -127,6 +139,8 @@ class AppData {
     List<CasheaPlan>? casheaPlans,
     List<DebtItem>? debts,
     List<ShoppingItem>? shoppingList,
+    List<ShoppingListGroup>? shoppingLists,
+    String? activeShoppingListId,
     List<SharedGroup>? sharedGroups,
     List<String>? calcHistory,
   }) {
@@ -161,6 +175,8 @@ class AppData {
       casheaPlans: casheaPlans ?? this.casheaPlans,
       debts: debts ?? this.debts,
       shoppingList: shoppingList ?? this.shoppingList,
+      shoppingLists: shoppingLists ?? this.shoppingLists,
+      activeShoppingListId: activeShoppingListId ?? this.activeShoppingListId,
       sharedGroups: sharedGroups ?? this.sharedGroups,
       calcHistory: calcHistory ?? this.calcHistory,
     );
@@ -197,14 +213,39 @@ class AppData {
         'casheaPlans': casheaPlans.map((e) => e.toJson()).toList(),
         'debts': debts.map((e) => e.toJson()).toList(),
         'shoppingList': shoppingList.map((e) => e.toJson()).toList(),
+        'shoppingLists': shoppingLists.map((e) => e.toJson()).toList(),
+        'activeShoppingListId': activeShoppingListId,
         'sharedGroups': sharedGroups.map((e) => e.toJson()).toList(),
         'calcHistory': calcHistory,
       };
 
   factory AppData.fromJson(Map<String, dynamic> json) {
     final rawNotifApps = json['notifApps'] as Map<String, dynamic>?;
+    final legacyItems = (json['shoppingList'] as List<dynamic>? ?? [])
+        .map((e) => ShoppingItem.fromJson(e as Map<String, dynamic>))
+        .toList();
+    final parsedLists = (json['shoppingLists'] as List<dynamic>? ?? [])
+        .map((e) => ShoppingListGroup.fromJson(e as Map<String, dynamic>))
+        .toList();
+    final lists = parsedLists.isNotEmpty
+        ? parsedLists
+        : [
+            ShoppingListGroup(
+              id: 'list_default',
+              name: 'Mercado del mes',
+              createdAt: DateTime.now(),
+              items: legacyItems,
+            ),
+          ];
+    final activeId = (json['activeShoppingListId'] as String?) ?? '';
+    final effectiveActiveId =
+        lists.any((l) => l.id == activeId) ? activeId : lists.first.id;
+    final activeItems = lists
+        .firstWhere((l) => l.id == effectiveActiveId, orElse: () => lists.first)
+        .items;
+
     return AppData(
-      schemaVersion: (json['schemaVersion'] as int?) ?? 2,
+      schemaVersion: (json['schemaVersion'] as int?) ?? 3,
       rates: RateSnapshot.fromJson(json['rates'] as Map<String, dynamic>),
       rateHistory: (json['rateHistory'] as List<dynamic>? ?? [])
           .map((e) => RateHistoryPoint.fromJson(e as Map<String, dynamic>))
@@ -269,9 +310,9 @@ class AppData {
       debts: (json['debts'] as List<dynamic>? ?? [])
           .map((e) => DebtItem.fromJson(e as Map<String, dynamic>))
           .toList(),
-      shoppingList: (json['shoppingList'] as List<dynamic>? ?? [])
-          .map((e) => ShoppingItem.fromJson(e as Map<String, dynamic>))
-          .toList(),
+      shoppingList: activeItems,
+      shoppingLists: lists,
+      activeShoppingListId: effectiveActiveId,
       sharedGroups: (json['sharedGroups'] as List<dynamic>? ?? [])
           .map((e) => SharedGroup.fromJson(e as Map<String, dynamic>))
           .toList(),
@@ -571,6 +612,7 @@ class SeedData {
         categoryId: 'cat_internet',
         intervalDays: 30,
         nextDueDate: t.add(const Duration(days: 6)),
+        autoRecord: true,
       ),
       RecurringItem(
         id: 'rec_2',
@@ -581,6 +623,7 @@ class SeedData {
         categoryId: 'cat_services',
         intervalDays: 30,
         nextDueDate: t.add(const Duration(days: 28)),
+        autoRecord: true,
       ),
       RecurringItem(
         id: 'rec_3',
@@ -598,6 +641,24 @@ class SeedData {
       const ShoppingItem(id: 'sh_1', name: 'Harina PAN', quantity: 2, unitPrice: 1.35, currency: CurrencyCode.usd),
       const ShoppingItem(id: 'sh_2', name: 'Pollo entero', quantity: 1, unitPrice: 6.50, currency: CurrencyCode.usd),
       const ShoppingItem(id: 'sh_3', name: 'Cartón de huevos', quantity: 1, unitPrice: 4.80, currency: CurrencyCode.usd, checked: true),
+    ];
+
+    final shoppingLists = [
+      ShoppingListGroup(
+        id: 'list_market',
+        name: 'Mercado del mes',
+        createdAt: t,
+        items: shopping,
+      ),
+      ShoppingListGroup(
+        id: 'list_pharmacy',
+        name: 'Farmacia',
+        createdAt: t.subtract(const Duration(days: 1)),
+        items: const [
+          ShoppingItem(id: 'sh_f1', name: 'Vitaminas', quantity: 1, unitPrice: 12.00, currency: CurrencyCode.usd),
+          ShoppingItem(id: 'sh_f2', name: 'Protector solar', quantity: 1, unitPrice: 14.50, currency: CurrencyCode.usd),
+        ],
+      ),
     ];
 
     final debts = [
@@ -624,6 +685,8 @@ class SeedData {
       casheaPlans: casheaPlans,
       debts: debts,
       shoppingList: shopping,
+      shoppingLists: shoppingLists,
+      activeShoppingListId: 'list_market',
       sharedGroups: const [],
     );
   }

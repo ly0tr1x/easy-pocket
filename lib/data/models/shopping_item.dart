@@ -57,3 +57,49 @@ class ShoppingItem {
         checked: (json['checked'] as bool?) ?? false,
       );
 }
+
+class ShoppingListGroup {
+  final String id;
+  final String name;
+  final DateTime createdAt;
+  final List<ShoppingItem> items;
+
+  const ShoppingListGroup({
+    required this.id,
+    required this.name,
+    required this.createdAt,
+    this.items = const [],
+  });
+
+  ShoppingListGroup copyWith({
+    String? id,
+    String? name,
+    DateTime? createdAt,
+    List<ShoppingItem>? items,
+  }) =>
+      ShoppingListGroup(
+        id: id ?? this.id,
+        name: name ?? this.name,
+        createdAt: createdAt ?? this.createdAt,
+        items: items ?? this.items,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'createdAt': createdAt.toIso8601String(),
+        'items': items.map((e) => e.toJson()).toList(),
+      };
+
+  factory ShoppingListGroup.fromJson(Map<String, dynamic> json) =>
+      ShoppingListGroup(
+        id: json['id'] as String,
+        name: (json['name'] as String?) ?? 'Lista de compras',
+        createdAt: json['createdAt'] != null
+            ? DateTime.parse(json['createdAt'] as String)
+            : DateTime.now(),
+        items: (json['items'] as List<dynamic>? ?? [])
+            .map((e) => ShoppingItem.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+}

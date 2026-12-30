@@ -13,6 +13,21 @@ class FinanceCategory {
     this.isIncome = false,
   });
 
+  FinanceCategory copyWith({
+    String? id,
+    String? name,
+    String? iconKey,
+    int? colorValue,
+    bool? isIncome,
+  }) =>
+      FinanceCategory(
+        id: id ?? this.id,
+        name: name ?? this.name,
+        iconKey: iconKey ?? this.iconKey,
+        colorValue: colorValue ?? this.colorValue,
+        isIncome: isIncome ?? this.isIncome,
+      );
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,

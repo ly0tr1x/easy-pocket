@@ -14,6 +14,7 @@ import '../../widgets/common_widgets.dart';
 import '../../widgets/transaction_sheet.dart';
 import '../../widgets/voice_sheet.dart';
 import '../stats/stats_screen.dart';
+import '../tools/rate_calculator_screen.dart';
 import '../tools/shopping_list_screen.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -65,6 +66,94 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         const SnackBar(content: Text('No se pudo actualizar la tasa ahora.')),
       );
     }
+  }
+
+  void _showRatesSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => Consumer(
+        builder: (ctx, ref, _) {
+          final rates = ref.watch(appStateProvider).rates;
+          final usdEur = rates.bcvEur > 0 ? rates.bcvUsd / rates.bcvEur : 0.0;
+          Widget row(String label, String value, Color accent) => Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: EpColors.card2(ctx),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: EpColors.line(ctx)),
+                ),
+                child: Row(
+                  children: [
+                    Container(width: 8, height: 8, decoration: BoxDecoration(color: accent, shape: BoxShape.circle)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(label, style: TextStyle(fontWeight: FontWeight.w700, color: EpColors.text(ctx))),
+                    ),
+                    Text(value, style: tabular(TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: EpColors.text(ctx)))),
+                  ],
+                ),
+              );
+
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 26),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: EpColors.muted(ctx).withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text('Tasas del día', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: EpColors.text(ctx))),
+                const SizedBox(height: 4),
+                Text('Brecha P2P vs BCV: ${Formatters.percent(rates.gapPercent)}', style: TextStyle(fontSize: 12.5, color: EpColors.muted(ctx))),
+                const SizedBox(height: 14),
+                row('BCV Dólar', Formatters.rate(rates.bcvUsd), EpColors.green),
+                row('BCV Euro', Formatters.rate(rates.bcvEur), EpColors.blue),
+                row('USDT P2P', Formatters.rate(rates.usdtP2p), EpColors.amber),
+                row('Cruce USD / EUR', '${usdEur.toStringAsFixed(3)} · 1 EUR = ${rates.eurToUsdRatio.toStringAsFixed(3)} USD', EpColors.violet),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          _refreshRates();
+                        },
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        label: const Text('Actualizar'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(builder: (_) => const RateCalculatorScreen()),
+                          );
+                        },
+                        icon: const Icon(Icons.calculate_rounded, size: 18),
+                        label: const Text('Calculadora'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 
   void _showAlertsSheet(BuildContext context, List<SpendingAlert> alerts) {
@@ -284,7 +373,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
               const SizedBox(width: 8),
               GestureDetector(
-                onTap: _refreshRates,
+                onTap: () => _showRatesSheet(context),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
                   decoration: BoxDecoration(

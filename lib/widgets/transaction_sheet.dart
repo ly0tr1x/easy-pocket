@@ -7,9 +7,11 @@ import '../core/theme/app_theme.dart';
 import '../core/utils/alerts_engine.dart';
 import '../core/utils/currency_math.dart';
 import '../core/utils/formatters.dart';
+import '../core/utils/smart_categorizer.dart';
 import '../data/models/account.dart';
 import '../data/models/enums.dart';
 import '../data/models/transaction.dart';
+import '../features/settings/categories_screen.dart';
 import '../providers/app_state.dart';
 import 'brand_logo.dart';
 import 'common_widgets.dart';
@@ -623,7 +625,7 @@ class _TransactionWizardSheetState
 
   Widget _buildCategoryStep(BuildContext context) {
     final cats = ref
-        .read(appStateProvider)
+        .watch(appStateProvider)
         .categories
         .where((c) => !c.isIncome && c.id != 'cat_transfer')
         .toList();
@@ -632,15 +634,41 @@ class _TransactionWizardSheetState
       key: const ValueKey('step_cat'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          'Elige una categoría',
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            color: EpColors.muted(context),
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Elige una categoría',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: EpColors.muted(context),
+                ),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: () async {
+                final created = await showCategoryEditorSheet(context, ref);
+                if (created != null && mounted) {
+                  setState(() {
+                    _categoryId = created.id;
+                    _step = 3;
+                  });
+                }
+              },
+              icon: Icon(Icons.add_rounded, size: 17, color: EpColors.accent(context)),
+              label: Text(
+                'Nueva',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: EpColors.accent(context),
+                ),
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
@@ -833,9 +861,72 @@ class _TransactionWizardSheetState
         const SizedBox(height: 14),
         TextField(
           controller: _titleCtrl,
+          onChanged: (_) => setState(() {}),
           decoration: const InputDecoration(
             hintText: 'Concepto (ej. Compra semanal)',
           ),
+        ),
+        Builder(
+          builder: (ctx) {
+            final suggestedId = SmartCategorizer.suggestCategory(
+              text: _titleCtrl.text,
+              type: _type,
+              categories: data.categories,
+              history: data.transactions,
+              merchantId: _merchantId,
+            );
+            if (suggestedId == null || suggestedId == _categoryId) {
+              return const SizedBox.shrink();
+            }
+            final sugCat = data.categories.firstWhere(
+              (c) => c.id == suggestedId,
+              orElse: () => cat,
+            );
+            return Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: GestureDetector(
+                onTap: () => setState(() => _categoryId = sugCat.id),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Color(sugCat.colorValue).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: Color(sugCat.colorValue).withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        categoryIconData(sugCat.iconKey),
+                        size: 16,
+                        color: Color(sugCat.colorValue),
+                      ),
+                      const SizedBox(width: 7),
+                      Text(
+                        '¿Cambiar a ${sugCat.name}?',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: EpColors.text(ctx),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Aplicar',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: Color(sugCat.colorValue),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
         ),
         const SizedBox(height: 10),
         Center(

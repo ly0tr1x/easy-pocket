@@ -49,6 +49,7 @@ class AppStateNotifier extends Notifier<AppData> {
     final loaded = await ref.read(localDbProvider).load();
     state = loaded;
     _loaded = true;
+    await processDueRecurringItems();
   }
 
   Future<void> _commit(AppData next) async {
@@ -179,11 +180,35 @@ class AppStateNotifier extends Notifier<AppData> {
   Future<void> addCategory(FinanceCategory category) =>
       _commit(state.copyWith(categories: [...state.categories, category]));
 
+  Future<void> updateCategory(FinanceCategory category) {
+    final list = state.categories
+        .map((c) => c.id == category.id ? category : c)
+        .toList();
+    return _commit(state.copyWith(categories: list));
+  }
+
+  Future<void> deleteCategory(String id) {
+    if (id == 'cat_transfer') return Future.value();
+    final list = state.categories.where((c) => c.id != id).toList();
+    return _commit(state.copyWith(categories: list));
+  }
+
   // --- Transactions (updates account balances atomically) ---
 
   Future<void> addTransaction(MoneyTransaction tx) async {
     final accounts = _applyTransactionToAccounts(state.accounts, tx, revert: false);
     final txs = [tx, ...state.transactions]
+      ..sort((a, b) => b.date.compareTo(a.date));
+    await _commit(state.copyWith(accounts: accounts, transactions: txs));
+  }
+
+  Future<void> addTransactionsBulk(List<MoneyTransaction> newTxs) async {
+    if (newTxs.isEmpty) return;
+    var accounts = state.accounts;
+    for (final tx in newTxs) {
+      accounts = _applyTransactionToAccounts(accounts, tx, revert: false);
+    }
+    final txs = [...newTxs, ...state.transactions]
       ..sort((a, b) => b.date.compareTo(a.date));
     await _commit(state.copyWith(accounts: accounts, transactions: txs));
   }
@@ -290,6 +315,65 @@ class AppStateNotifier extends Notifier<AppData> {
           recurring: state.recurring.where((r) => r.id != id).toList(),
         ),
       );
+
+  Future<void> toggleRecurringAutoRecord(String id, bool autoRecord) {
+    final next = state.recurring
+        .map((r) => r.id == id ? r.copyWith(autoRecord: autoRecord) : r)
+        .toList();
+    return _commit(state.copyWith(recurring: next));
+  }
+
+  /// Automatically records any overdue scheduled (`autoRecord: true`) recurring items.
+  /// Caps at 6 catch-up cycles per item so long gaps never create an infinite loop.
+  Future<List<String>> processDueRecurringItems({DateTime? now}) async {
+    final today = now ?? DateTime.now();
+    final todayEnd = DateTime(today.year, today.month, today.day, 23, 59, 59);
+    final recordedTitles = <String>[];
+    var accounts = state.accounts;
+    var txs = List<MoneyTransaction>.from(state.transactions);
+    var changed = false;
+
+    final updatedRec = state.recurring.map((item) {
+      if (!item.active || !item.autoRecord) return item;
+      var due = item.nextDueDate;
+      var cycles = 0;
+      while (!due.isAfter(todayEnd) && cycles < 6) {
+        final rate = CurrencyMath.vesPerUnit(state.rates, state.defaultRateSource);
+        final tx = MoneyTransaction(
+          id: _uuid.v4(),
+          type: item.isIncome ? TxType.income : TxType.expense,
+          title: item.title,
+          note: 'Pago programado',
+          accountId: item.accountId,
+          categoryId: item.categoryId,
+          amount: item.amount,
+          currency: item.currency,
+          rateSource: state.defaultRateSource,
+          rateUsed: rate,
+          date: due,
+        );
+        accounts = _applyTransactionToAccounts(accounts, tx, revert: false);
+        txs.add(tx);
+        recordedTitles.add(item.title);
+        due = due.add(Duration(days: item.intervalDays <= 0 ? 30 : item.intervalDays));
+        cycles++;
+        changed = true;
+      }
+      return cycles > 0 ? item.copyWith(nextDueDate: due) : item;
+    }).toList();
+
+    if (changed) {
+      txs.sort((a, b) => b.date.compareTo(a.date));
+      await _commit(
+        state.copyWith(
+          accounts: accounts,
+          transactions: txs,
+          recurring: updatedRec,
+        ),
+      );
+    }
+    return recordedTitles;
+  }
 
   Future<void> recordRecurringNow(String id) async {
     final idx = state.recurring.indexWhere((r) => r.id == id);
@@ -490,32 +574,156 @@ class AppStateNotifier extends Notifier<AppData> {
   Future<void> deleteDebt(String id) =>
       _commit(state.copyWith(debts: state.debts.where((d) => d.id != id).toList()));
 
-  // --- Shopping List ---
+  // --- Multiple Shopping Lists ---
 
-  Future<void> addShoppingItem(ShoppingItem item) =>
-      _commit(state.copyWith(shoppingList: [...state.shoppingList, item]));
-
-  Future<void> toggleShoppingItem(String id) {
-    final list = state.shoppingList
-        .map((i) => i.id == id ? i.copyWith(checked: !i.checked) : i)
-        .toList();
-    return _commit(state.copyWith(shoppingList: list));
+  List<ShoppingListGroup> _ensureLists() {
+    if (state.shoppingLists.isNotEmpty) return state.shoppingLists;
+    return [
+      ShoppingListGroup(
+        id: 'list_default',
+        name: 'Mercado del mes',
+        createdAt: DateTime.now(),
+        items: state.shoppingList,
+      ),
+    ];
   }
 
-  Future<void> deleteShoppingItem(String id) => _commit(
-        state.copyWith(
-          shoppingList: state.shoppingList.where((i) => i.id != id).toList(),
-        ),
+  ShoppingListGroup _activeGroup(List<ShoppingListGroup> lists) {
+    return lists.firstWhere(
+      (l) => l.id == state.activeShoppingListId,
+      orElse: () => lists.first,
+    );
+  }
+
+  Future<void> _commitLists(
+    List<ShoppingListGroup> lists, {
+    String? activeId,
+    List<Account>? accounts,
+    List<MoneyTransaction>? transactions,
+  }) {
+    final effId = (activeId != null && lists.any((l) => l.id == activeId))
+        ? activeId
+        : (lists.any((l) => l.id == state.activeShoppingListId)
+            ? state.activeShoppingListId
+            : (lists.isNotEmpty ? lists.first.id : ''));
+    final activeItems = lists.isEmpty
+        ? const <ShoppingItem>[]
+        : lists
+            .firstWhere((l) => l.id == effId, orElse: () => lists.first)
+            .items;
+    return _commit(
+      state.copyWith(
+        shoppingLists: lists,
+        activeShoppingListId: effId,
+        shoppingList: activeItems,
+        accounts: accounts,
+        transactions: transactions,
+      ),
+    );
+  }
+
+  Future<void> setActiveShoppingList(String listId) {
+    final lists = _ensureLists();
+    return _commitLists(lists, activeId: listId);
+  }
+
+  Future<void> createShoppingList(String name) {
+    final clean = name.trim();
+    if (clean.isEmpty) return Future.value();
+    final lists = _ensureLists();
+    final created = ShoppingListGroup(
+      id: _uuid.v4(),
+      name: clean,
+      createdAt: DateTime.now(),
+    );
+    return _commitLists([...lists, created], activeId: created.id);
+  }
+
+  Future<void> renameShoppingList(String listId, String newName) {
+    final clean = newName.trim();
+    if (clean.isEmpty) return Future.value();
+    final lists = _ensureLists()
+        .map((l) => l.id == listId ? l.copyWith(name: clean) : l)
+        .toList();
+    return _commitLists(lists);
+  }
+
+  Future<void> duplicateShoppingList(String listId) {
+    final lists = _ensureLists();
+    final orig = lists.firstWhere((l) => l.id == listId, orElse: () => lists.first);
+    final copy = ShoppingListGroup(
+      id: _uuid.v4(),
+      name: '${orig.name} (copia)',
+      createdAt: DateTime.now(),
+      items: orig.items
+          .map((i) => i.copyWith(id: _uuid.v4(), checked: false))
+          .toList(),
+    );
+    return _commitLists([...lists, copy], activeId: copy.id);
+  }
+
+  Future<void> deleteShoppingList(String listId) {
+    final lists = _ensureLists().where((l) => l.id != listId).toList();
+    if (lists.isEmpty) {
+      final fresh = ShoppingListGroup(
+        id: _uuid.v4(),
+        name: 'Mercado del mes',
+        createdAt: DateTime.now(),
       );
+      return _commitLists([fresh], activeId: fresh.id);
+    }
+    return _commitLists(lists);
+  }
+
+  Future<void> addShoppingItem(ShoppingItem item) {
+    final lists = _ensureLists();
+    final active = _activeGroup(lists);
+    final updated = lists
+        .map((l) => l.id == active.id ? l.copyWith(items: [...l.items, item]) : l)
+        .toList();
+    return _commitLists(updated, activeId: active.id);
+  }
+
+  Future<void> toggleShoppingItem(String id) {
+    final lists = _ensureLists();
+    final active = _activeGroup(lists);
+    final updated = lists
+        .map(
+          (l) => l.id == active.id
+              ? l.copyWith(
+                  items: l.items
+                      .map((i) => i.id == id ? i.copyWith(checked: !i.checked) : i)
+                      .toList(),
+                )
+              : l,
+        )
+        .toList();
+    return _commitLists(updated, activeId: active.id);
+  }
+
+  Future<void> deleteShoppingItem(String id) {
+    final lists = _ensureLists();
+    final active = _activeGroup(lists);
+    final updated = lists
+        .map(
+          (l) => l.id == active.id
+              ? l.copyWith(items: l.items.where((i) => i.id != id).toList())
+              : l,
+        )
+        .toList();
+    return _commitLists(updated, activeId: active.id);
+  }
 
   Future<void> convertShoppingToExpense({
     required String accountId,
     required RateSource rateSource,
     required bool onlyChecked,
   }) async {
+    final lists = _ensureLists();
+    final active = _activeGroup(lists);
     final items = onlyChecked
-        ? state.shoppingList.where((i) => i.checked).toList()
-        : state.shoppingList;
+        ? active.items.where((i) => i.checked).toList()
+        : active.items;
     if (items.isEmpty) return;
 
     final rate = CurrencyMath.vesPerUnit(state.rates, rateSource);
@@ -543,7 +751,7 @@ class AppStateNotifier extends Notifier<AppData> {
     final tx = MoneyTransaction(
       id: _uuid.v4(),
       type: TxType.expense,
-      title: 'Mercado (${items.length} ítems)',
+      title: '${active.name} (${items.length} ítems)',
       note: items.map((e) => e.name).join(', '),
       accountId: accountId,
       categoryId: 'cat_market',
@@ -555,17 +763,19 @@ class AppStateNotifier extends Notifier<AppData> {
     );
 
     final remaining = onlyChecked
-        ? state.shoppingList.where((i) => !i.checked).toList()
+        ? active.items.where((i) => !i.checked).toList()
         : const <ShoppingItem>[];
+    final updatedLists = lists
+        .map((l) => l.id == active.id ? l.copyWith(items: remaining) : l)
+        .toList();
     final accounts = _applyTransactionToAccounts(state.accounts, tx, revert: false);
     final txs = [tx, ...state.transactions]
       ..sort((a, b) => b.date.compareTo(a.date));
-    await _commit(
-      state.copyWith(
-        accounts: accounts,
-        transactions: txs,
-        shoppingList: remaining,
-      ),
+    await _commitLists(
+      updatedLists,
+      activeId: active.id,
+      accounts: accounts,
+      transactions: txs,
     );
   }
 

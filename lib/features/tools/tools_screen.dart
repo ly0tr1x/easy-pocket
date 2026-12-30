@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/alerts_engine.dart';
 import '../../providers/app_state.dart';
+import '../settings/categories_screen.dart';
 import '../settings/settings_screen.dart';
 import '../stats/stats_screen.dart';
 import 'debts_screen.dart';
@@ -50,7 +51,7 @@ class ToolsScreen extends ConsumerWidget {
             icon: Icons.calculate_rounded,
             color: EpColors.green,
             title: 'Calculadora de tasas',
-            subtitle: 'BCV ${data.rates.bcvUsd.toStringAsFixed(2)} · USDT ${data.rates.usdtP2p.toStringAsFixed(2)}',
+            subtitle: 'BCV ${data.rates.bcvUsd.toStringAsFixed(2)} · EUR/USD ${data.rates.eurToUsdRatio.toStringAsFixed(3)} · USDT ${data.rates.usdtP2p.toStringAsFixed(2)}',
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const RateCalculatorScreen()),
             ),
@@ -67,10 +68,19 @@ class ToolsScreen extends ConsumerWidget {
           _MenuTile(
             icon: Icons.shopping_cart_outlined,
             color: EpColors.blue,
-            title: 'Lista de mercado',
-            subtitle: '${data.shoppingList.length} productos · pasa a gasto en 1 toque',
+            title: 'Listas de compras',
+            subtitle: '${data.shoppingLists.isEmpty ? 1 : data.shoppingLists.length} listas · pasa a gasto en 1 toque',
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const ShoppingListScreen()),
+            ),
+          ),
+          _MenuTile(
+            icon: Icons.category_outlined,
+            color: const Color(0xFF8B5CF6),
+            title: 'Categorías',
+            subtitle: '${data.categories.where((c) => c.id != 'cat_transfer').length} categorías · crea y edita las tuyas',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const CategoriesScreen()),
             ),
           ),
           _MenuTile(
