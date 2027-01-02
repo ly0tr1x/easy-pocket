@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="Capa_2" data-name="Capa 2" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 187.27 122.82">
+  <defs>
+    <style>
+      .cls-1, .cls-2 {
+        fill: #e31023;
+      }
+
+      .cls-3 {
+        fill: #2b2523;
+      }
+
+      .cls-3, .cls-4, .cls-2 {
+        fill-rule: evenodd;
+      }
+
+      .cls-4 {
+        fill: #fbb902;
+        stroke: #fab800;
+        stroke-miterlimit: 3.86;
+        stroke-width: .12px;
+      }
+    </style>
+  </defs>
+  <g id="logo_colores" data-name="logo colores">
+    <g>
+      <polygon class="cls-4" points="43.5 61.88 93.65 112.35 143.77 61.88 93.64 11.53 43.5 61.88"/>
+      <polygon class="cls-2" points="105.11 0 93.64 11.52 143.77 61.88 93.64 112.35 105.11 122.82 187.27 61.67 105.11 0"/>
+      <polygon class="cls-3" points="82.16 0 93.64 11.52 43.49 61.88 93.64 112.35 82.16 122.82 0 61.67 82.16 0"/>
+      <rect class="cls-1" x="68.3" y="36.93" width="18.82" height="18.98"/>
+      <rect class="cls-1" x="68.3" y="67.69" width="18.82" height="18.97"/>
+      <rect class="cls-1" x="100.18" y="36.93" width="18.82" height="18.98"/>
+      <rect class="cls-1" x="100.18" y="67.69" width="18.82" height="18.97"/>
+    </g>
+  </g>
+</svg>

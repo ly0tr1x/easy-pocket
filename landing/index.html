@@ -1,0 +1,1109 @@
+<!doctype html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Easy Pocket — ¿Por qué debería costarte dinero llevar tus propias finanzas?</title>
+  <meta name="description" content="Easy Pocket es la app de finanzas personales para Venezuela que siempre será gratis. Bolívares, dólares, USDT, dictado por voz continuo, Cashea, Krece, Ubii, presupuestos y alertas sin límites." />
+  <meta name="theme-color" content="#09090d" />
+  <link rel="icon" type="image/svg+xml" href="./logo.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #09090d;
+      --bg-2: #0f0f17;
+      --card: rgba(18, 18, 27, 0.78);
+      --card-solid: #12121a;
+      --card-2: #191924;
+      --line: rgba(255, 255, 255, 0.08);
+      --line-strong: rgba(255, 255, 255, 0.15);
+      --text: #f5f5f7;
+      --muted: #9a9aac;
+      --accent: #6d4aff;
+      --accent-2: #957cff;
+      --accent-soft: rgba(109, 74, 255, 0.16);
+      --green: #34d399;
+      --green-soft: rgba(52, 211, 153, 0.14);
+      --amber: #fbbf24;
+      --shadow: 0 32px 96px rgba(0, 0, 0, 0.56);
+      --radius: 26px;
+    }
+
+    [data-theme="light"] {
+      --bg: #f6f6fb;
+      --bg-2: #ececf5;
+      --card: rgba(255, 255, 255, 0.88);
+      --card-solid: #ffffff;
+      --card-2: #f0eff7;
+      --line: rgba(15, 15, 30, 0.08);
+      --line-strong: rgba(15, 15, 30, 0.15);
+      --text: #0f0f18;
+      --muted: #5c5c72;
+      --accent: #673de6;
+      --accent-2: #7e57f5;
+      --accent-soft: rgba(103, 61, 230, 0.10);
+      --green: #059669;
+      --green-soft: rgba(5, 150, 105, 0.11);
+      --shadow: 0 24px 68px rgba(24, 18, 60, 0.12);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      overflow-x: hidden;
+      transition: background 0.28s ease, color 0.28s ease;
+    }
+    a { color: inherit; text-decoration: none; }
+    img { display: block; max-width: 100%; }
+
+    .container {
+      width: min(1160px, 100% - 36px);
+      margin: 0 auto;
+    }
+
+    .ambient {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: -1;
+      background:
+        radial-gradient(960px 560px at 80% -5%, rgba(109, 74, 255, 0.25), transparent 62%),
+        radial-gradient(660px 460px at 10% 24%, rgba(52, 211, 153, 0.10), transparent 60%),
+        radial-gradient(700px 500px at 50% 90%, rgba(109, 74, 255, 0.11), transparent 65%);
+    }
+    [data-theme="light"] .ambient {
+      background:
+        radial-gradient(960px 560px at 80% -5%, rgba(103, 61, 230, 0.14), transparent 62%),
+        radial-gradient(660px 460px at 10% 24%, rgba(5, 150, 105, 0.08), transparent 60%);
+    }
+
+    /* Sticky glass navbar */
+    .nav-wrap {
+      position: sticky;
+      top: 14px;
+      z-index: 50;
+      padding: 0 18px;
+      margin-top: 14px;
+    }
+    nav {
+      width: min(1140px, 100%);
+      margin: 0 auto;
+      height: 62px;
+      padding: 0 12px 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      background: var(--card);
+      backdrop-filter: blur(22px) saturate(145%);
+      -webkit-backdrop-filter: blur(22px) saturate(145%);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.18);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 16.5px;
+      letter-spacing: -0.4px;
+      white-space: nowrap;
+    }
+    .brand img { width: 32px; height: 32px; border-radius: 9px; }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .nav-links a:hover { color: var(--text); }
+    .nav-actions { display: flex; align-items: center; gap: 8px; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 13px 24px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 14.5px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: transform 0.18s ease, box-shadow 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+      white-space: nowrap;
+    }
+    .btn:hover { transform: translateY(-2px); }
+    .btn:active { transform: translateY(0); }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent-2), var(--accent));
+      color: #ffffff;
+      box-shadow: 0 12px 30px rgba(109, 74, 255, 0.38);
+    }
+    .btn-primary:hover { box-shadow: 0 16px 40px rgba(109, 74, 255, 0.52); }
+    .btn-ghost {
+      background: var(--card-2);
+      color: var(--text);
+      border-color: var(--line);
+    }
+    .btn-ghost:hover { border-color: var(--line-strong); }
+    .btn-sm { padding: 9px 16px; font-size: 13px; }
+    .icon-btn {
+      width: 38px; height: 38px; border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--card-2); color: var(--text);
+      display: grid; place-items: center; cursor: pointer; font-size: 16px;
+      transition: transform 0.18s ease, border-color 0.2s ease;
+    }
+    .icon-btn:hover { transform: scale(1.06); border-color: var(--line-strong); }
+
+    /* Hero */
+    .hero {
+      padding: 66px 0 64px;
+      display: grid;
+      grid-template-columns: 1.12fr 0.88fr;
+      gap: 44px;
+      align-items: center;
+    }
+    .free-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 7px 15px;
+      border-radius: 999px;
+      background: var(--green-soft);
+      border: 1px solid rgba(52, 211, 153, 0.34);
+      color: var(--green);
+      font-size: 12.5px;
+      font-weight: 800;
+      margin-bottom: 22px;
+      letter-spacing: 0.01em;
+    }
+    .pulse-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.6);
+      animation: ping 2s infinite;
+    }
+    @keyframes ping {
+      0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.55); }
+      70% { box-shadow: 0 0 0 10px rgba(52, 211, 153, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+    }
+    h1 {
+      font-size: clamp(2.4rem, 5.1vw, 4.15rem);
+      line-height: 1.04;
+      letter-spacing: -0.042em;
+      font-weight: 800;
+      margin-bottom: 20px;
+    }
+    h1 .grad {
+      background: linear-gradient(135deg, #ffffff 8%, #b9a7ff 52%, #34d399 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    [data-theme="light"] h1 .grad {
+      background: linear-gradient(135deg, #1a123b 4%, #673de6 58%, #059669 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .hero p.lead {
+      font-size: 18px;
+      color: var(--muted);
+      max-width: 560px;
+      margin-bottom: 28px;
+    }
+    .hero p.lead strong { color: var(--text); font-weight: 700; }
+    .hero-ctas {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 28px;
+    }
+    .trust-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .trust-row span { display: inline-flex; align-items: center; gap: 6px; }
+    .trust-row i { color: var(--green); font-style: normal; font-weight: 800; }
+
+    /* Hero phone stage */
+    .phone-stage {
+      position: relative;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 590px;
+    }
+    .phone-glow {
+      position: absolute;
+      width: 360px; height: 480px; border-radius: 50%;
+      background: radial-gradient(circle, rgba(109, 74, 255, 0.36), rgba(52, 211, 153, 0.14) 55%, transparent 74%);
+      filter: blur(44px);
+      z-index: 0;
+    }
+    .phone-frame {
+      position: relative;
+      z-index: 2;
+      width: 292px;
+      border-radius: 42px;
+      padding: 8px;
+      background: linear-gradient(145deg, #323244, #101017);
+      box-shadow: var(--shadow), 0 0 0 1px rgba(255, 255, 255, 0.14);
+      animation: floatY 6.4s ease-in-out infinite;
+    }
+    .phone-frame img { width: 100%; border-radius: 34px; }
+    @keyframes floatY {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-10px); }
+    }
+    .float-card {
+      position: absolute;
+      z-index: 3;
+      background: var(--card);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--line-strong);
+      border-radius: 18px;
+      padding: 11px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.3);
+      font-size: 12.5px;
+      animation: floatY 5.5s ease-in-out infinite;
+    }
+    .float-card strong { display: block; font-size: 13px; }
+    .float-card span { color: var(--muted); font-size: 11.5px; }
+    .fc-1 { top: 58px; left: -16px; animation-delay: -1s; }
+    .fc-2 { bottom: 84px; right: -16px; animation-delay: -2.4s; }
+    .fc-3 { bottom: 210px; left: -24px; animation-delay: -3.2s; }
+    .fc-ico {
+      width: 36px; height: 36px; border-radius: 11px;
+      display: grid; place-items: center; font-size: 16px;
+      background: var(--accent-soft);
+    }
+    .fc-ico.green { background: var(--green-soft); color: var(--green); font-weight: 800; font-size: 13px; }
+
+    /* Marquee ribbon (SomosRial rhythm) */
+    .marquee {
+      overflow: hidden;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      background: var(--bg-2);
+      padding: 15px 0;
+      margin: 12px 0 36px;
+      mask-image: linear-gradient(to right, transparent, black 8%, black 92%, transparent);
+    }
+    .marquee-track {
+      display: flex;
+      width: max-content;
+      gap: 36px;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--muted);
+      animation: scrollX 26s linear infinite;
+    }
+    .marquee-track span.hl { color: var(--green); }
+    @keyframes scrollX {
+      from { transform: translateX(0); }
+      to { transform: translateX(-50%); }
+    }
+
+    /* Sections */
+    section { padding: 74px 0; }
+    .sec-head {
+      text-align: center;
+      max-width: 720px;
+      margin: 0 auto 46px;
+    }
+    .sec-kicker {
+      font-size: 12.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: var(--accent-2);
+      margin-bottom: 10px;
+    }
+    [data-theme="light"] .sec-kicker { color: var(--accent); }
+    h2 {
+      font-size: clamp(1.95rem, 3.8vw, 3rem);
+      font-weight: 800;
+      letter-spacing: -0.032em;
+      line-height: 1.1;
+      margin-bottom: 14px;
+    }
+    .sec-head p { color: var(--muted); font-size: 16.5px; }
+
+    /* Manifesto card */
+    .manifesto {
+      border-radius: 32px;
+      padding: 46px 40px;
+      background:
+        radial-gradient(640px 300px at 15% 0%, rgba(52, 211, 153, 0.14), transparent 70%),
+        radial-gradient(640px 300px at 90% 100%, rgba(109, 74, 255, 0.18), transparent 70%),
+        var(--card-solid);
+      border: 1px solid var(--line-strong);
+      display: grid;
+      grid-template-columns: 1.2fr 0.8fr;
+      gap: 36px;
+      align-items: center;
+    }
+    .manifesto h2 { font-size: clamp(1.8rem, 3.2vw, 2.5rem); margin-bottom: 14px; }
+    .manifesto p { color: var(--muted); font-size: 16px; margin-bottom: 14px; }
+    .price-zero {
+      padding: 30px;
+      border-radius: 26px;
+      background: var(--bg);
+      border: 1px solid rgba(52, 211, 153, 0.38);
+      text-align: center;
+    }
+    .price-zero .tag {
+      display: inline-block;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: var(--green-soft);
+      color: var(--green);
+      font-size: 12px;
+      font-weight: 800;
+      margin-bottom: 14px;
+    }
+    .price-zero .big {
+      font-size: 62px;
+      line-height: 1;
+      font-weight: 800;
+      letter-spacing: -0.05em;
+      color: var(--text);
+    }
+    .price-zero .sub {
+      color: var(--green);
+      font-weight: 700;
+      font-size: 15px;
+      margin: 8px 0 18px;
+    }
+    .price-zero ul {
+      list-style: none;
+      text-align: left;
+      display: grid;
+      gap: 9px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .price-zero li strong { color: var(--text); }
+    .price-zero li::before { content: "✓ "; color: var(--green); font-weight: 800; }
+
+    /* Comparison table */
+    .compare {
+      background: var(--card-solid);
+      border: 1px solid var(--line);
+      border-radius: 28px;
+      overflow: hidden;
+    }
+    .cmp-row {
+      display: grid;
+      grid-template-columns: 1.5fr 1fr 1fr;
+      padding: 17px 24px;
+      align-items: center;
+      border-bottom: 1px solid var(--line);
+      gap: 12px;
+      font-size: 14.5px;
+    }
+    .cmp-row:last-child { border-bottom: none; }
+    .cmp-head {
+      background: var(--card-2);
+      font-weight: 800;
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .cmp-head .ep { color: var(--green); }
+    .cmp-row .feat { font-weight: 700; color: var(--text); }
+    .cmp-row .other { color: var(--muted); }
+    .cmp-row .ep {
+      font-weight: 800;
+      color: var(--green);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Stats band (SomosRial "Datos y cifras") */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .stat-card {
+      background: var(--card-solid);
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      padding: 28px 22px;
+      text-align: center;
+    }
+    .stat-card strong {
+      display: block;
+      font-size: clamp(2rem, 3.6vw, 2.75rem);
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      margin-bottom: 6px;
+      background: linear-gradient(135deg, var(--text), var(--accent-2));
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .stat-card.green strong {
+      background: linear-gradient(135deg, var(--green), #6ee7b7);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .stat-card span { font-size: 13.5px; color: var(--muted); font-weight: 600; }
+
+    /* Bento Features */
+    .bento {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .bcard {
+      background: var(--card-solid);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 26px;
+      transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .bcard:hover {
+      transform: translateY(-4px);
+      border-color: rgba(109, 74, 255, 0.42);
+      box-shadow: 0 20px 48px rgba(0, 0, 0, 0.22);
+    }
+    .bcard.wide { grid-column: span 2; }
+    .bicon {
+      width: 48px; height: 48px; border-radius: 15px;
+      display: grid; place-items: center; font-size: 22px;
+      margin-bottom: 18px;
+      background: var(--accent-soft);
+      border: 1px solid rgba(109, 74, 255, 0.22);
+    }
+    .bcard h3 { font-size: 19px; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 8px; }
+    .bcard p { font-size: 14.5px; color: var(--muted); }
+
+    /* Interactive showcase */
+    .showcase {
+      background: var(--card-solid);
+      border: 1px solid var(--line);
+      border-radius: 32px;
+      padding: 36px;
+      display: grid;
+      grid-template-columns: 1fr 310px;
+      gap: 40px;
+      align-items: center;
+    }
+    .sc-tabs { display: flex; flex-direction: column; gap: 10px; }
+    .sc-tab {
+      text-align: left; width: 100%; padding: 16px 18px;
+      border-radius: 18px; border: 1px solid var(--line);
+      background: transparent; color: var(--text);
+      cursor: pointer; transition: all 0.2s ease; font-family: inherit;
+    }
+    .sc-tab:hover { background: var(--card-2); }
+    .sc-tab.active {
+      background: var(--accent-soft);
+      border-color: rgba(109, 74, 255, 0.48);
+    }
+    .sc-tab strong { display: block; font-size: 15.5px; font-weight: 800; margin-bottom: 3px; }
+    .sc-tab span { display: block; font-size: 13px; color: var(--muted); }
+    .sc-phone {
+      width: 280px; margin: 0 auto; border-radius: 40px; padding: 8px;
+      background: linear-gradient(145deg, #2f2f40, #101017);
+      box-shadow: var(--shadow);
+    }
+    .sc-phone img { width: 100%; border-radius: 32px; transition: opacity 0.22s ease; }
+
+    /* Logos catalog */
+    .cat-pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 26px; }
+    .cat-pill {
+      padding: 9px 16px; border-radius: 999px; border: 1px solid var(--line);
+      background: var(--card-solid); color: var(--muted);
+      font-family: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+      transition: all 0.18s ease;
+    }
+    .cat-pill.active, .cat-pill:hover {
+      background: var(--accent); border-color: var(--accent); color: #fff;
+    }
+    .logo-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+      gap: 12px;
+    }
+    .logo-tile {
+      padding: 16px 10px; background: var(--card-solid);
+      border: 1px solid var(--line); border-radius: 18px;
+      display: flex; flex-direction: column; align-items: center; gap: 9px;
+      text-align: center; transition: transform 0.18s ease, border-color 0.18s ease;
+    }
+    .logo-tile:hover { transform: translateY(-2px); border-color: var(--line-strong); }
+    .logo-box {
+      width: 44px; height: 44px; border-radius: 12px;
+      display: grid; place-items: center;
+      background: #ffffff; border: 1px solid rgba(0, 0, 0, 0.08);
+      padding: 5px; overflow: hidden;
+    }
+    .logo-box.mono { background: var(--bg-logo, #181822); border-color: rgba(255,255,255,0.12); padding: 9px; }
+    .logo-box img { width: 100%; height: 100%; object-fit: contain; }
+    .logo-box.badge span { font-size: 12px; font-weight: 800; color: #fff; }
+    .logo-tile small { font-size: 12px; font-weight: 700; color: var(--text); }
+
+    /* FAQ */
+    .faq { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+    details {
+      background: var(--card-solid); border: 1px solid var(--line);
+      border-radius: 18px; padding: 18px 20px;
+    }
+    summary {
+      font-weight: 700; font-size: 15.5px; cursor: pointer; list-style: none;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    summary::-webkit-details-marker { display: none; }
+    summary::after { content: "+"; font-size: 20px; color: var(--accent-2); font-weight: 600; }
+    details[open] summary::after { content: "−"; }
+    details p { margin-top: 10px; color: var(--muted); font-size: 14.5px; }
+
+    /* Final CTA */
+    .cta-box {
+      border-radius: 34px; padding: 62px 28px; text-align: center;
+      background:
+        radial-gradient(640px 320px at 50% 0%, rgba(109, 74, 255, 0.34), transparent 72%),
+        radial-gradient(500px 260px at 50% 100%, rgba(52, 211, 153, 0.16), transparent 72%),
+        var(--card-solid);
+      border: 1px solid rgba(109, 74, 255, 0.36);
+      box-shadow: var(--shadow);
+    }
+    .cta-box h2 { margin-bottom: 12px; }
+    .cta-box p { color: var(--muted); max-width: 560px; margin: 0 auto 28px; font-size: 16.5px; }
+
+    footer {
+      padding: 36px 0 48px;
+      border-top: 1px solid var(--line);
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 16px; color: var(--muted); font-size: 13px;
+    }
+
+    .reveal { opacity: 0; transform: translateY(20px); transition: opacity 0.55s ease, transform 0.55s ease; }
+    .reveal.in { opacity: 1; transform: translateY(0); }
+
+    @media (max-width: 960px) {
+      .hero, .manifesto, .showcase { grid-template-columns: 1fr; }
+      .hero { text-align: center; padding-top: 40px; }
+      .hero p.lead { margin-left: auto; margin-right: auto; }
+      .hero-ctas, .trust-row { justify-content: center; }
+      .bento { grid-template-columns: 1fr; }
+      .bcard.wide { grid-column: span 1; }
+      .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .cmp-row { grid-template-columns: 1.2fr 0.9fr 0.9fr; padding: 14px 14px; font-size: 12.5px; }
+      .nav-links { display: none; }
+      .fc-1, .fc-2, .fc-3 { display: none; }
+      .manifesto { padding: 28px 22px; }
+      .showcase { padding: 24px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="ambient"></div>
+
+  <div class="nav-wrap">
+    <nav>
+      <a class="brand" href="#inicio">
+        <img src="./logo.svg" alt="Easy Pocket" />
+        <span>Easy Pocket</span>
+      </a>
+      <div class="nav-links">
+        <a href="#porque-gratis">¿Por qué gratis?</a>
+        <a href="#comparativa">Comparativa</a>
+        <a href="#funciones">Funciones</a>
+        <a href="#pantallas">Pantallas</a>
+        <a href="#catalogo">Bancos y tiendas</a>
+        <a href="#preguntas">FAQ</a>
+      </div>
+      <div class="nav-actions">
+        <button class="icon-btn" id="themeBtn" aria-label="Cambiar tema">☀️</button>
+        <a class="btn btn-primary btn-sm" href="https://ly0tr1x.github.io/easy-pocket/">Empieza gratis</a>
+      </div>
+    </nav>
+  </div>
+
+  <main class="container" id="inicio">
+    <section class="hero">
+      <div>
+        <div class="free-pill"><span class="pulse-dot"></span> Gratis hoy. Gratis siempre. Sin letra pequeña.</div>
+        <h1>¿Por qué debería costarte dinero <span class="grad">llevar tus propias finanzas?</span></h1>
+        <p class="lead">
+          Otras apps te cobran una suscripción cada mes para quitar límites básicos. <strong>Easy Pocket</strong> te da cuentas ilimitadas, voz continua, presupuestos, Cashea, Krece, Ubii y tasas al día — <strong>todo gratis, sin nada que envidiarle a ninguna app paga.</strong>
+        </p>
+        <div class="hero-ctas">
+          <a class="btn btn-primary" href="https://ly0tr1x.github.io/easy-pocket/">Empezar gratis ahora →</a>
+          <a class="btn btn-ghost" href="#comparativa">Ver todo lo que incluye</a>
+        </div>
+        <div class="trust-row">
+          <span><i>✓</i> Sin tarjeta ni suscripciones</span>
+          <span><i>✓</i> Sin límites ocultos</span>
+          <span><i>✓</i> Hecha para Venezuela</span>
+        </div>
+      </div>
+
+      <div class="phone-stage">
+        <div class="phone-glow"></div>
+        <div class="float-card fc-1">
+          <div class="fc-ico green">$0</div>
+          <div><strong>Para siempre</strong><span>Sin planes pagos</span></div>
+        </div>
+        <div class="float-card fc-3">
+          <div class="fc-ico">🎙️</div>
+          <div><strong>Voz ilimitada</strong><span>Uno o varios gastos</span></div>
+        </div>
+        <div class="phone-frame">
+          <img id="heroShot" src="./screenshots/03_home_dark.png" alt="Pantalla principal de Easy Pocket" />
+        </div>
+        <div class="float-card fc-2">
+          <div class="fc-ico">💱</div>
+          <div><strong>Tasas del día</strong><span>BCV · EUR · USDT</span></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="marquee" aria-hidden="true">
+    <div class="marquee-track">
+      <span class="hl">SIEMPRE GRATIS</span><span>·</span>
+      <span>CUENTAS ILIMITADAS</span><span>·</span>
+      <span class="hl">SIN PLANES OCULTOS</span><span>·</span>
+      <span>VOZ SIN LÍMITE</span><span>·</span>
+      <span>CASHEA · KRECE · UBII</span><span>·</span>
+      <span>BOLÍVARES, DÓLARES Y USDT</span><span>·</span>
+      <span class="hl">SIEMPRE GRATIS</span><span>·</span>
+      <span>CUENTAS ILIMITADAS</span><span>·</span>
+      <span class="hl">SIN PLANES OCULTOS</span><span>·</span>
+      <span>VOZ SIN LÍMITE</span><span>·</span>
+      <span>CASHEA · KRECE · UBII</span><span>·</span>
+      <span>BOLÍVARES, DÓLARES Y USDT</span><span>·</span>
+    </div>
+  </div>
+
+  <main class="container">
+    <section id="porque-gratis" class="reveal">
+      <div class="manifesto">
+        <div>
+          <div class="sec-kicker">Nuestra filosofía</div>
+          <h2>Organizar tu dinero no debería ser un gasto más.</h2>
+          <p>
+            Ya bastante cuesta cuidar el presupuesto cada mes como para encima pagar $5 o $10 mensuales solo para anotar tus propios gastos, crear más listas o usar el micrófono más de 5 veces.
+          </p>
+          <p>
+            Por eso en <strong>Easy Pocket</strong> no existe versión “recortada” ni muros de pago. Todo lo que ves está desbloqueado desde el primer segundo, diseñado con cuidado para que se sienta rápido, moderno y a la altura de las mejores apps del mundo.
+          </p>
+        </div>
+        <div class="price-zero">
+          <div class="tag">TODO INCLUIDO</div>
+          <div class="big">$0</div>
+          <div class="sub">al mes · hoy y siempre</div>
+          <ul>
+            <li><strong>Cuentas ilimitadas</strong> (nacionales y externas)</li>
+            <li><strong>Dictado por voz ilimitado</strong> y masivo</li>
+            <li><strong>Pagos recurrentes</strong> manuales y programados</li>
+            <li><strong>Listas de compras</strong> completas e ilimitadas</li>
+            <li><strong>Categorías y presupuestos</strong> sin tope</li>
+            <li><strong>Cashea, Krece y Ubii</strong> integrados</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="comparativa" class="reveal">
+      <div class="sec-head">
+        <div class="sec-kicker">Sin letra pequeña</div>
+        <h2>Nada que envidiarle a las apps pagas</h2>
+        <p>Lo que otras aplicaciones te bloquean detrás de un plan mensual, aquí lo tienes desde el día uno.</p>
+      </div>
+      <div class="compare">
+        <div class="cmp-row cmp-head">
+          <div>Función</div>
+          <div>Apps con plan pago</div>
+          <div class="ep">Easy Pocket</div>
+        </div>
+        <div class="cmp-row">
+          <div class="feat">Cuentas bancarias y billeteras</div>
+          <div class="other">Limitadas (pide pagar)</div>
+          <div class="ep">✓ Ilimitadas</div>
+        </div>
+        <div class="cmp-row">
+          <div class="feat">Transacciones y categorías</div>
+          <div class="other">Con límites o extras pagos</div>
+          <div class="ep">✓ Ilimitadas + sugerencia automática</div>
+        </div>
+        <div class="cmp-row">
+          <div class="feat">Pagos recurrentes y programados</div>
+          <div class="other">Hasta 5 en versión básica</div>
+          <div class="ep">✓ Ilimitados (manuales y auto)</div>
+        </div>
+        <div class="cmp-row">
+          <div class="feat">Dictado por voz y masivo</div>
+          <div class="other">Pocos al mes</div>
+          <div class="ep">✓ Sin límite + sensor continuo</div>
+        </div>
+        <div class="cmp-row">
+          <div class="feat">Listas de compras</div>
+          <div class="other">Límite mensual de listas e ítems</div>
+          <div class="ep">✓ Ilimitadas y completas</div>
+        </div>
+        <div class="cmp-row">
+          <div class="feat">Tasas del día (BCV, EUR, USDT, USD/EUR)</div>
+          <div class="other">Disponible</div>
+          <div class="ep">✓ Completo + calculadora</div>
+        </div>
+        <div class="cmp-row">
+          <div class="feat">Cuotas Cashea, Krece y Ubii</div>
+          <div class="other">No siempre incluidas</div>
+          <div class="ep">✓ Todas en un solo lugar</div>
+        </div>
+        <div class="cmp-row">
+          <div class="feat">Precio mensual</div>
+          <div class="other">~$4,99 / mes</div>
+          <div class="ep">✓ $0 para siempre</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="reveal">
+      <div class="sec-head">
+        <div class="sec-kicker">En cifras</div>
+        <h2>Completa de verdad para Venezuela</h2>
+      </div>
+      <div class="stats-grid">
+        <div class="stat-card green"><strong>$0</strong><span>Siempre gratis</span></div>
+        <div class="stat-card"><strong>27</strong><span>Bancos nacionales</span></div>
+        <div class="stat-card"><strong>62</strong><span>Tiendas, servicios y apps</span></div>
+        <div class="stat-card"><strong>4</strong><span>Monedas en un balance</span></div>
+      </div>
+    </section>
+
+    <section id="funciones" class="reveal">
+      <div class="sec-head">
+        <div class="sec-kicker">Funciones</div>
+        <h2>Hecho para llevar tu dinero más lejos</h2>
+        <p>Todo en un mismo lugar, sin pantallas cargadas ni formularios interminables.</p>
+      </div>
+      <div class="bento">
+        <div class="bcard wide">
+          <div class="bicon">💱</div>
+          <h3>Bolívares, dólares, euros y USDT en una sola vista</h3>
+          <p>Al elegir un banco nacional ya sabes que es en bolívares; si eliges Zelle, PayPal, Zinli o Binance, va en dólares o USDT. Mira BCV Dólar, BCV Euro, USDT P2P y cruce USD/EUR al instante con tu calculadora incluida.</p>
+        </div>
+        <div class="bcard">
+          <div class="bicon">🎙️</div>
+          <h3>Dictado por voz continuo</h3>
+          <p>Habla con calma, aunque hagas pausas. Separa automáticamente si dijiste uno o varios gastos e ingresos y los clasifica por ti.</p>
+        </div>
+        <div class="bcard">
+          <div class="bicon">🧾</div>
+          <h3>Cashea, Krece y Ubii</h3>
+          <p>Lleva inicial, cuotas pendientes y fechas de vencimiento. Registra cada pago directamente en tu cuenta.</p>
+        </div>
+        <div class="bcard">
+          <div class="bicon">🚨</div>
+          <h3>Alertas inteligentes</h3>
+          <p>Avisos antes de pasarte (70%, 80% o 90%), gastos sin presupuesto asignado y exceso frente a tu ingreso promedio.</p>
+        </div>
+        <div class="bcard">
+          <div class="bicon">🛒</div>
+          <h3>Listas de compras</h3>
+          <p>Crea todas las listas que necesites, calcula el total en vivo en USD y Bs., y pásalas a gasto al pagar en caja.</p>
+        </div>
+        <div class="bcard wide">
+          <div class="bicon">📊</div>
+          <h3>Estadísticas claras, metas y pagos programados</h3>
+          <p>Gráficos interactivos por semana, mes o total con consejos según tus hábitos. Programa tus suscripciones para que se registren solas al vencer o con un toque.</p>
+        </div>
+        <div class="bcard">
+          <div class="bicon">🏷️</div>
+          <h3>Categorías a tu medida</h3>
+          <p>Crea y edita categorías con tu nombre, icono y color favorito. Además, sugiere la categoría sola mientras escribes.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="pantallas" class="reveal">
+      <div class="sec-head">
+        <div class="sec-kicker">Vista previa</div>
+        <h2>Así se siente usarla</h2>
+        <p>Toca cada opción para ver las pantallas reales de Easy Pocket.</p>
+      </div>
+      <div class="showcase">
+        <div class="sc-tabs">
+          <button class="sc-tab active" data-shot="./screenshots/03_home_dark.png">
+            <strong>Inicio claro y directo</strong>
+            <span>Tu balance total, tasas del día, alertas activas, presupuesto y próximas cuotas.</span>
+          </button>
+          <button class="sc-tab" data-shot="./screenshots/09_tx_step2.png">
+            <strong>Registro en pasos cortos</strong>
+            <span>Escoge tu cuenta y escribe el monto rápido sin campos innecesarios.</span>
+          </button>
+          <button class="sc-tab" data-shot="./screenshots/11_tx_step4.png">
+            <strong>Comercios reales de Venezuela</strong>
+            <span>Supermercados, farmacias, servicios y suscripciones con su logo a mano.</span>
+          </button>
+          <button class="sc-tab" data-shot="./screenshots/12_voice.png">
+            <strong>Dictado por voz</strong>
+            <span>Sin cortes entre frases: detecta uno o varios movimientos al terminar.</span>
+          </button>
+          <button class="sc-tab" data-shot="./screenshots/06_plan_credits.png">
+            <strong>Plan, cuotas y metas</strong>
+            <span>Cashea, Krece, Ubii, presupuestos, metas y pagos fijos en un mismo espacio.</span>
+          </button>
+          <button class="sc-tab" data-shot="./screenshots/07_stats.png">
+            <strong>Estadísticas y consejos</strong>
+            <span>Descubre en qué se va tu dinero y cuánto estás ahorrando cada mes.</span>
+          </button>
+        </div>
+        <div class="sc-phone">
+          <img id="scImg" src="./screenshots/03_home_dark.png" alt="Vista previa Easy Pocket" />
+        </div>
+      </div>
+    </section>
+
+    <section id="catalogo" class="reveal">
+      <div class="sec-head">
+        <div class="sec-kicker">Catálogo Venezuela</div>
+        <h2>Tus bancos, billeteras y tiendas ya están adentro</h2>
+        <p>No tienes que inventar nombres genéricos: elige los que usas todos los días.</p>
+      </div>
+      <div class="cat-pills">
+        <button class="cat-pill active" data-group="bancos">Bancos</button>
+        <button class="cat-pill" data-group="pagos">Pagos y cuotas</button>
+        <button class="cat-pill" data-group="super">Supermercados</button>
+        <button class="cat-pill" data-group="salud">Farmacias y tiendas</button>
+        <button class="cat-pill" data-group="servicios">Servicios</button>
+        <button class="cat-pill" data-group="apps">Suscripciones</button>
+      </div>
+      <div class="logo-grid" id="logoGrid"></div>
+    </section>
+
+    <section id="preguntas" class="reveal">
+      <div class="sec-head">
+        <div class="sec-kicker">Preguntas frecuentes</div>
+        <h2>Todo claro desde el primer momento</h2>
+      </div>
+      <div class="faq">
+        <details open>
+          <summary>¿De verdad es gratis todo? ¿No hay plan Plus escondido?</summary>
+          <p>Sí, todo es gratis y siempre lo será. No hay suscripciones, ni límites de cuentas, ni tope mensual en dictado por voz, listas de compras, presupuestos o pagos recurrentes.</p>
+        </details>
+        <details>
+          <summary>¿Qué monedas y tasas puedo manejar?</summary>
+          <p>Bolívares (VES), dólares (USD), euros (EUR) y USDT. Incluye tasas de referencia BCV Dólar, BCV Euro, USDT P2P, cruce USD/EUR y una calculadora completa.</p>
+        </details>
+        <details>
+          <summary>¿Necesito crear una cuenta para empezar?</summary>
+          <p>No. Puedes tocar “Continuar sin cuenta” y empezar a anotar de inmediato. Tus datos quedan guardados en tu propio dispositivo.</p>
+        </details>
+        <details>
+          <summary>¿Funciona con Cashea, Krece y Ubii?</summary>
+          <p>Sí. En la sección Plan puedes registrar tu compra, la inicial y cada cuota con su fecha de vencimiento y estado de pago.</p>
+        </details>
+        <details>
+          <summary>¿Cómo funciona el dictado por voz?</summary>
+          <p>Toca el micrófono y di uno o varios gastos e ingresos con naturalidad. Mientras sigues hablando no se corta, y al finalizar detecta montos, cuentas y categorías automáticamente.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="reveal">
+      <div class="cta-box">
+        <h2>¿Por qué pagar por ordenar tu propio dinero?</h2>
+        <p>Empieza hoy con Easy Pocket — todas las funciones, todos los bancos de Venezuela y cero costo mensual.</p>
+        <a class="btn btn-primary" href="https://ly0tr1x.github.io/easy-pocket/">Empieza gratis ahora →</a>
+      </div>
+    </section>
+
+    <footer>
+      <div class="brand">
+        <img src="./logo.svg" alt="Easy Pocket" style="width:26px;height:26px;" />
+        <span>Easy Pocket</span>
+      </div>
+      <span>Tus finanzas personales en Venezuela. Siempre gratis.</span>
+    </footer>
+  </main>
+
+  <script>
+    const root = document.documentElement;
+    const themeBtn = document.getElementById('themeBtn');
+    const heroShot = document.getElementById('heroShot');
+
+    function setTheme(next) {
+      root.setAttribute('data-theme', next);
+      themeBtn.textContent = next === 'dark' ? '☀️' : '🌙';
+      heroShot.src = next === 'dark' ? './screenshots/03_home_dark.png' : './screenshots/04_home_light.png';
+      try { localStorage.setItem('ep_landing_theme', next); } catch (_) {}
+    }
+    themeBtn.addEventListener('click', () => {
+      setTheme(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+    });
+    try {
+      const saved = localStorage.getItem('ep_landing_theme');
+      if (saved === 'light' || saved === 'dark') setTheme(saved);
+    } catch (_) {}
+
+    const scImg = document.getElementById('scImg');
+    document.querySelectorAll('.sc-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.sc-tab').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        scImg.style.opacity = '0.25';
+        setTimeout(() => {
+          scImg.src = btn.dataset.shot;
+          scImg.style.opacity = '1';
+        }, 130);
+      });
+    });
+
+    const BRANDS = {
+      bancos: [
+        { name: 'Banesco', img: 'banesco.png' },
+        { name: 'Mercantil', img: 'mercantil.png' },
+        { name: 'BBVA Provincial', img: 'provincial.png' },
+        { name: 'BNC', img: 'bnc.png' },
+        { name: 'Bancaribe', img: 'bancaribe.png' },
+        { name: 'Banco Exterior', img: 'exterior.png' },
+        { name: 'Banco Plaza', img: 'plaza.png' },
+        { name: 'BFC', img: 'bfc.png' },
+        { name: 'Banplus', img: 'banplus.png' },
+        { name: 'DelSur', img: 'delsur.png' },
+        { name: '100% Banco', img: '100banco.png' },
+        { name: 'Venezolano de Crédito', img: 'bvc.png' },
+        { name: 'Bangente', img: 'bangente.png' },
+        { name: 'R4', img: 'r4.png' },
+        { name: 'N58 Digital', img: 'n58.png' },
+        { name: 'BDV', badge: 'BDV', bg: '#b91c1c' }
+      ],
+      pagos: [
+        { name: 'Cashea', img: 'cashea.png' },
+        { name: 'Krece', img: 'krece.png' },
+        { name: 'Ubii', img: 'ubii.png' },
+        { name: 'Binance', img: 'si_binance.png', mono: true, bg: '#181a20' },
+        { name: 'Zelle', img: 'si_zelle.png', mono: true, bg: '#6d1ed4' },
+        { name: 'PayPal', img: 'si_paypal.png', mono: true, bg: '#003087' },
+        { name: 'Zinli', img: 'zinli.png' },
+        { name: 'Wally', img: 'wally.png' },
+        { name: 'Tether USDT', img: 'si_tether.png', mono: true, bg: '#26a17b' },
+        { name: 'Wise', img: 'si_wise.png', mono: true, bg: '#163300' },
+        { name: 'Facebank', img: 'facebank.png' },
+        { name: 'Airtm', img: 'airtm.png' },
+        { name: 'Payoneer', img: 'si_payoneer.png', mono: true, bg: '#18181b' },
+        { name: 'Pago Móvil', badge: 'PM', bg: '#0f172a' }
+      ],
+      super: [
+        { name: "Plaza's", img: 'elplazas.png' },
+        { name: 'Excelsior Gama', img: 'gama.png' },
+        { name: 'Central Madeirense', img: 'central.png' },
+        { name: 'Forum', img: 'forum.png' },
+        { name: 'Makro', img: 'makro.png' },
+        { name: 'Bio Mercados', img: 'biomercados.png' },
+        { name: 'Garzón', img: 'garzon.png' },
+        { name: 'Kromi', img: 'kromi.png' },
+        { name: 'Superfresh', img: 'superfresh.png' },
+        { name: 'Luvebras', img: 'luvebras.png' },
+        { name: 'Unicasa', badge: 'UNI', bg: '#ea580c' },
+        { name: 'Río', badge: 'RÍO', bg: '#0284c7' }
+      ],
+      salud: [
+        { name: 'Farmatodo', img: 'farmatodo.png' },
+        { name: 'Farmahorro', img: 'farmahorro.png' },
+        { name: 'FarmaBien', img: 'farmabien.png' },
+        { name: 'Redvital', img: 'redvital.png' },
+        { name: 'Locatel', badge: 'LC', bg: '#059669' },
+        { name: 'Traki', img: 'traki.png' },
+        { name: 'Multimax', img: 'multimax.png' },
+        { name: 'Daka', img: 'daka.png' },
+        { name: 'EPA', img: 'epa.png' },
+        { name: 'Ivoo', img: 'ivoo.png' },
+        { name: 'SoyTechno', img: 'soytechno.png' },
+        { name: 'Yummy', img: 'yummy.png' },
+        { name: 'PedidosYa', img: 'pedidosya.png' },
+        { name: 'Uber', img: 'si_uber.png', mono: true, bg: '#000000' }
+      ],
+      servicios: [
+        { name: 'Digitel', img: 'digitel.png' },
+        { name: 'Movistar', img: 'si_movistar.png', mono: true, bg: '#019df4' },
+        { name: 'Movilnet', img: 'movilnet.png' },
+        { name: 'CANTV', img: 'cantv.png' },
+        { name: 'Inter', img: 'inter.png' },
+        { name: 'SimpleTV', img: 'simpletv.png' },
+        { name: 'Fibex', img: 'fibex.png' },
+        { name: 'Thundernet', img: 'thundernet.png' },
+        { name: 'Netcom Plus', img: 'netcomplus.png' },
+        { name: 'VNET', img: 'vnet.png' },
+        { name: 'Corpoelec', img: 'corpoelec.png' },
+        { name: 'NetUno', badge: 'NU', bg: '#f59e0b' }
+      ],
+      apps: [
+        { name: 'Netflix', img: 'si_netflix.png', mono: true, bg: '#141414' },
+        { name: 'Spotify', img: 'si_spotify.png', mono: true, bg: '#1db954' },
+        { name: 'YouTube', img: 'si_youtube.png', mono: true, bg: '#ff0000' },
+        { name: 'Disney+', img: 'disneyplus_fav.png' },
+        { name: 'Max', img: 'si_max.png', mono: true, bg: '#002be7' },
+        { name: 'Prime Video', img: 'prime_fav.png' },
+        { name: 'iCloud', img: 'si_icloud.png', mono: true, bg: '#3693f3' },
+        { name: 'ChatGPT', img: 'si_openai.png', mono: true, bg: '#10a37f' },
+        { name: 'Crunchyroll', img: 'si_crunchyroll.png', mono: true, bg: '#f47521' },
+        { name: 'PlayStation', img: 'si_playstation.png', mono: true, bg: '#003791' },
+        { name: 'Steam', img: 'si_steam.png', mono: true, bg: '#171a21' },
+        { name: 'Canva', img: 'si_canva.png', mono: true, bg: '#00c4cc' },
+        { name: 'Notion', img: 'si_notion.png', mono: true, bg: '#111118' },
+        { name: 'Duolingo', img: 'si_duolingo.png', mono: true, bg: '#58cc02' }
+      ]
+    };
+
+    const grid = document.getElementById('logoGrid');
+    function renderGroup(key) {
+      grid.innerHTML = BRANDS[key].map(b => {
+        if (b.badge) {
+          return `<div class="logo-tile"><div class="logo-box badge" style="background:${b.bg}"><span>${b.badge}</span></div><small>${b.name}</small></div>`;
+        }
+        return `<div class="logo-tile"><div class="logo-box ${b.mono ? 'mono' : ''}" ${b.mono ? `style="--bg-logo:${b.bg}"` : ''}><img src="./logos/${b.img}" alt="${b.name}" loading="lazy" /></div><small>${b.name}</small></div>`;
+      }).join('');
+    }
+    renderGroup('bancos');
+    document.querySelectorAll('.cat-pill').forEach(p => {
+      p.addEventListener('click', () => {
+        document.querySelectorAll('.cat-pill').forEach(x => x.classList.remove('active'));
+        p.classList.add('active');
+        renderGroup(p.dataset.group);
+      });
+    });
+
+    const io = new IntersectionObserver(entries => {
+      entries.forEach(e => {
+        if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+      });
+    }, { threshold: 0.12 });
+    document.querySelectorAll('.reveal').forEach(el => io.observe(el));
+  </script>
+</body>
+</html>
