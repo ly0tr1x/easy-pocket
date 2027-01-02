@@ -7,6 +7,7 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:uuid/uuid.dart';
 
 import '../core/constants/brand_catalog.dart';
+import '../core/services/tinyasr_bridge.dart';
 import '../core/theme/app_theme.dart';
 import '../core/utils/alerts_engine.dart';
 import '../core/utils/currency_math.dart';
@@ -76,15 +77,20 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
   bool _engineListening = false;
   bool _restarting = false;
   bool _retriedLocale = false;
+  bool _finishingTinyAsr = false;
+  double? _downloadProgress; // non-null during one-time local Spanish voice download on Web
   double _soundLevel = 0.0; // normalized 0..1 for live voice ring
   Timer? _silenceTimer;
   Timer? _restartTimer;
   String _committedText = '';
   String _currentUtterance = '';
+  String _lastTinyText = '';
   String _micHint = 'Toca el micrófono para dictar o escribe abajo';
   String _phrase = '';
   List<_ParsedVoice> _items = [];
   final _textCtrl = TextEditingController();
+
+  bool get _useTinyAsr => kIsWeb && TinyAsrBridge.isSupported();
 
   @override
   void initState() {
@@ -102,6 +108,9 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
     _restartTimer?.cancel();
     _pulse.dispose();
     _textCtrl.dispose();
+    if (_useTinyAsr) {
+      TinyAsrBridge.cancel();
+    }
     try {
       _speech.stop();
     } catch (_) {}
@@ -137,13 +146,13 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
     _syncController();
   }
 
-  /// Smart silence sensor: waits 4 seconds after the last detected word before finalizing.
+  /// Smart silence sensor: waits 4.5s on Web (4s on mobile) after the last detected word before finalizing.
   /// Every new word or voice activity resets the countdown so brief pauses never cut you off.
   void _resetSilenceTimer() {
     _silenceTimer?.cancel();
     if (!_userRecording) return;
     if (_fullTranscript.trim().isEmpty) return;
-    _silenceTimer = Timer(const Duration(seconds: 4), () {
+    _silenceTimer = Timer(Duration(milliseconds: _useTinyAsr ? 4500 : 4000), () {
       if (!mounted || !_userRecording) return;
       _finishAndProcess();
     });
@@ -165,9 +174,23 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
   }
 
   Future<void> _finishAndProcess() async {
-    _userRecording = false;
     _silenceTimer?.cancel();
     _restartTimer?.cancel();
+
+    if (_useTinyAsr && (_engineListening || _userRecording) && _downloadProgress == null) {
+      _userRecording = false;
+      _finishingTinyAsr = true;
+      if (mounted) {
+        setState(() {
+          _soundLevel = 0;
+          _micHint = 'Afinando lo que dijiste…';
+        });
+      }
+      TinyAsrBridge.stop();
+      return;
+    }
+
+    _userRecording = false;
     _commitCurrentUtterance();
     try {
       await _speech.stop();
@@ -251,9 +274,124 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
     );
   }
 
+  void _startTinyAsr() {
+    _committedText = _textCtrl.text.trim();
+    _currentUtterance = '';
+    _lastTinyText = '';
+    _finishingTinyAsr = false;
+    _userRecording = true;
+
+    setState(() {
+      _downloadProgress = 0.02;
+      _micHint = 'Preparando voz en español…';
+    });
+
+    TinyAsrBridge.start(
+      onStatus: (state, message, progress) {
+        if (!mounted) return;
+        if (state == 'loading') {
+          setState(() {
+            _downloadProgress = progress.clamp(0.0, 1.0);
+            _micHint = message;
+          });
+        } else if (state == 'listening') {
+          setState(() {
+            _downloadProgress = null;
+            _engineListening = true;
+            _micHint = 'Escuchando… habla con calma y toca Listo';
+          });
+        } else if (state == 'finishing') {
+          setState(() {
+            _finishingTinyAsr = true;
+            _soundLevel = 0;
+            _micHint = 'Afinando lo que dijiste…';
+          });
+        } else if (state == 'stopped') {
+          setState(() {
+            _finishingTinyAsr = false;
+            _engineListening = false;
+            _soundLevel = 0;
+          });
+        } else if (state == 'error') {
+          _userRecording = false;
+          _engineListening = false;
+          _finishingTinyAsr = false;
+          _downloadProgress = null;
+          _silenceTimer?.cancel();
+          setState(() {
+            _soundLevel = 0;
+            _micHint = _friendlySpeechError(message);
+          });
+        }
+      },
+      onTranscript: (text, isFinal) {
+        if (!mounted) return;
+        final clean = text.trim();
+        if (clean.isNotEmpty) {
+          final changed = clean != _lastTinyText;
+          _lastTinyText = clean;
+          setState(() {
+            _currentUtterance = clean;
+            _syncController();
+            if (!isFinal) {
+              _micHint = 'Escuchando… sigue hablando o toca Listo';
+            }
+          });
+          if (!isFinal && changed && _userRecording) {
+            _resetSilenceTimer();
+          }
+        }
+        if (isFinal) {
+          _silenceTimer?.cancel();
+          _userRecording = false;
+          _engineListening = false;
+          _finishingTinyAsr = false;
+          _commitCurrentUtterance();
+          final finalFull = _textCtrl.text.trim();
+          setState(() {
+            _soundLevel = 0;
+            _micHint = finalFull.isEmpty
+                ? 'No se captó voz. Intenta de nuevo o escribe abajo.'
+                : 'Listo para revisar';
+          });
+          if (finalFull.isNotEmpty) {
+            _applyPhrase(finalFull);
+          }
+        }
+      },
+      onLevel: (level) {
+        if (!mounted || !_userRecording || _downloadProgress != null) return;
+        final clamped = level.clamp(0.0, 1.0);
+        setState(() => _soundLevel = clamped);
+        if (clamped > 0.22 && _fullTranscript.trim().isNotEmpty) {
+          _resetSilenceTimer();
+        }
+      },
+    );
+  }
+
   Future<void> _toggleMic() async {
+    if (_finishingTinyAsr) return;
+
+    if (_downloadProgress != null) {
+      TinyAsrBridge.cancel();
+      _userRecording = false;
+      _engineListening = false;
+      setState(() {
+        _downloadProgress = null;
+        _soundLevel = 0;
+        _micHint = 'Descarga cancelada. Toca el micrófono cuando quieras intentar de nuevo.';
+      });
+      return;
+    }
+
     if (_userRecording) {
       await _finishAndProcess();
+      return;
+    }
+
+    if (_useTinyAsr) {
+      _startTinyAsr();
       return;
     }
 
@@ -627,12 +765,13 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
               child: AnimatedBuilder(
                 animation: _pulse,
                 builder: (_, _) {
-                  final levelBoost = _userRecording ? (_soundLevel * 0.14) : 0.0;
-                  final s = _userRecording ? 1.02 + (_pulse.value * 0.08) + levelBoost : 1.0;
+                  final active = _userRecording && _downloadProgress == null && !_finishingTinyAsr;
+                  final levelBoost = active ? (_soundLevel * 0.14) : 0.0;
+                  final s = active ? 1.02 + (_pulse.value * 0.08) + levelBoost : 1.0;
                   return Stack(
                     alignment: Alignment.center,
                     children: [
-                      if (_userRecording)
+                      if (active)
                         Container(
                           width: 96 + (_pulse.value * 22) + (_soundLevel * 18),
                           height: 96 + (_pulse.value * 22) + (_soundLevel * 18),
@@ -649,24 +788,35 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             gradient: LinearGradient(
-                              colors: _userRecording
+                              colors: active
                                   ? const [Color(0xFFF87171), Color(0xFFEF4444)]
                                   : const [Color(0xFF8B6EFF), Color(0xFF6D4AFF)],
                             ),
                             boxShadow: [
                               BoxShadow(
-                                color: (_userRecording ? EpColors.red : EpColors.violet)
+                                color: (active ? EpColors.red : EpColors.violet)
                                     .withValues(alpha: 0.45),
                                 blurRadius: 28,
                                 spreadRadius: 4,
                               ),
                             ],
                           ),
-                          child: Icon(
-                            _userRecording ? Icons.stop_rounded : Icons.mic_rounded,
-                            color: Colors.white,
-                            size: 36,
-                          ),
+                          child: (_downloadProgress != null || _finishingTinyAsr)
+                              ? const Center(
+                                  child: SizedBox(
+                                    width: 28,
+                                    height: 28,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.8,
+                                      valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                                    ),
+                                  ),
+                                )
+                              : Icon(
+                                  active ? Icons.stop_rounded : Icons.mic_rounded,
+                                  color: Colors.white,
+                                  size: 36,
+                                ),
                         ),
                       ),
                     ],
@@ -679,12 +829,28 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
               _micHint,
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: _userRecording ? EpColors.text(context) : EpColors.muted(context),
-                fontWeight: _userRecording ? FontWeight.w600 : FontWeight.w400,
+                color: (_userRecording || _finishingTinyAsr)
+                    ? EpColors.text(context)
+                    : EpColors.muted(context),
+                fontWeight: (_userRecording || _finishingTinyAsr)
+                    ? FontWeight.w600
+                    : FontWeight.w400,
                 fontSize: 13.2,
                 height: 1.35,
               ),
             ),
+            if (_downloadProgress != null) ...[
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(99),
+                child: LinearProgressIndicator(
+                  value: _downloadProgress! > 0.03 ? _downloadProgress : null,
+                  minHeight: 6,
+                  backgroundColor: EpColors.line(context),
+                  valueColor: const AlwaysStoppedAnimation<Color>(EpColors.violet),
+                ),
+              ),
+            ],
             const SizedBox(height: 14),
             TextField(
               controller: _textCtrl,
@@ -694,8 +860,11 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
               onSubmitted: (v) {
                 if (v.trim().isNotEmpty) {
                   _userRecording = false;
+                  _downloadProgress = null;
+                  _finishingTinyAsr = false;
                   _silenceTimer?.cancel();
                   _restartTimer?.cancel();
+                  if (_useTinyAsr) TinyAsrBridge.cancel();
                   _applyPhrase(v.trim());
                 }
               },
@@ -708,15 +877,18 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
                     final v = _textCtrl.text.trim();
                     if (v.isNotEmpty) {
                       _userRecording = false;
+                      _downloadProgress = null;
+                      _finishingTinyAsr = false;
                       _silenceTimer?.cancel();
                       _restartTimer?.cancel();
+                      if (_useTinyAsr) TinyAsrBridge.cancel();
                       _applyPhrase(v);
                     }
                   },
                 ),
               ),
             ),
-            if (_userRecording && _fullTranscript.trim().isNotEmpty) ...[
+            if (_userRecording && _downloadProgress == null && _fullTranscript.trim().isNotEmpty) ...[
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
