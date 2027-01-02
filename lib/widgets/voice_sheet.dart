@@ -6,13 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:uuid/uuid.dart';
 
-import '../core/constants/brand_catalog.dart';
 import '../core/services/tinyasr_bridge.dart';
 import '../core/theme/app_theme.dart';
 import '../core/utils/alerts_engine.dart';
 import '../core/utils/currency_math.dart';
 import '../core/utils/formatters.dart';
-import '../core/utils/smart_categorizer.dart';
+import '../core/utils/voice_parser.dart';
 import '../data/models/account.dart';
 import '../data/models/enums.dart';
 import '../data/models/transaction.dart';
@@ -34,29 +33,6 @@ Future<void> showVoiceSheet(
     backgroundColor: Colors.transparent,
     builder: (ctx) => _VoiceSheet(onAlert: onAlert),
   );
-}
-
-class _ParsedVoice {
-  final TxType type;
-  final double amount;
-  final Account account;
-  final String categoryId;
-  final String categoryName;
-  final String? merchantId;
-  final String title;
-  final String raw;
-  bool selected = true;
-
-  _ParsedVoice({
-    required this.type,
-    required this.amount,
-    required this.account,
-    required this.categoryId,
-    required this.categoryName,
-    this.merchantId,
-    required this.title,
-    required this.raw,
-  });
 }
 
 class _VoiceSheet extends ConsumerStatefulWidget {
@@ -87,7 +63,10 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
   String _lastTinyText = '';
   String _micHint = 'Toca el micrófono para dictar o escribe abajo';
   String _phrase = '';
-  List<_ParsedVoice> _items = [];
+  List<ParsedVoiceItem> _items = [];
+  VoiceMemory _memory = VoiceMemory();
+  int? _accountPickerIdx;
+  int? _categoryPickerIdx;
   final _textCtrl = TextEditingController();
 
   bool get _useTinyAsr => kIsWeb && TinyAsrBridge.isSupported();
@@ -99,6 +78,9 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
       vsync: this,
       duration: const Duration(milliseconds: 1100),
     )..repeat(reverse: true);
+    VoiceMemory.load().then((m) {
+      if (mounted) _memory = m;
+    });
   }
 
   @override
@@ -480,196 +462,89 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
     }
   }
 
-  /// Smart parser for Venezuelan numbers: supports "5000", "5,000", "5.000", "5.000,50", "7,99", "12.50".
-  double? _parseAmount(String rawToken) {
-    var s = rawToken.trim();
-    if (s.isEmpty) return null;
-    final hasComma = s.contains(',');
-    final hasDot = s.contains('.');
-    if (hasComma && hasDot) {
-      if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
-        s = s.replaceAll('.', '').replaceAll(',', '.');
-      } else {
-        s = s.replaceAll(',', '');
-      }
-    } else if (hasComma) {
-      final parts = s.split(',');
-      if (parts.length == 2 && parts[1].length == 3 && parts[0].isNotEmpty) {
-        s = s.replaceAll(',', '');
-      } else {
-        s = s.replaceAll(',', '.');
-      }
-    } else if (hasDot) {
-      final parts = s.split('.');
-      if (parts.length == 2 && parts[1].length == 3 && parts[0].isNotEmpty) {
-        s = s.replaceAll('.', '');
-      }
-    }
-    final val = double.tryParse(s);
-    return (val != null && val > 0) ? val : null;
-  }
-
-  /// Automatically splits a phrase into 1 or multiple movement clauses.
-  List<String> _splitClauses(String raw) {
-    final cleaned = raw.trim();
-    if (cleaned.isEmpty) return const [];
-    final parts = cleaned
-        .split(
-          RegExp(
-            r'\s*[;\n]+\s*'
-            r'|\s*,\s*(?=(?:y\s+|también\s+|tambien\s+|además\s+|ademas\s+|luego\s+|después\s+|despues\s+)?(?:gast|pag|compr|entr|cobr|recib|me\s+entr|me\s+pag|transfer|envi|saqu|abon|deposit|otro\s+ingres|\$|\d))'
-            r'|\s+(?:y|además|ademas|también|tambien|luego|después|despues)\s+(?=(?:gast|pag|compr|entr|cobr|recib|me\s+entr|me\s+pag|otro\s+ingres|\$|\d))',
-            caseSensitive: false,
-          ),
-        )
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .toList();
-    return parts.isNotEmpty ? parts : [cleaned];
-  }
-
-  _ParsedVoice? _parseClause(
-    String input, {
-    Account? fallbackAccount,
-    TxType? fallbackType,
-  }) {
-    final lower = input.toLowerCase();
-    final numMatch = RegExp(r'(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)')
-        .firstMatch(input);
-    if (numMatch == null) return null;
-    final amt = _parseAmount(numMatch.group(1)!);
-    if (amt == null) return null;
-
-    final hasIncomeWord = lower.contains('entraron') ||
-        lower.contains('entró') ||
-        lower.contains('entro') ||
-        lower.contains('cobré') ||
-        lower.contains('cobre') ||
-        lower.contains('recibí') ||
-        lower.contains('recibi') ||
-        lower.contains('ingres') ||
-        lower.contains('sueldo') ||
-        lower.contains('quincena') ||
-        lower.contains('pagaron') ||
-        lower.contains('depositaron') ||
-        lower.contains('me pag');
-    final hasExpenseWord = lower.contains('gast') ||
-        lower.contains('pagu') ||
-        lower.contains('pague') ||
-        lower.contains('compr') ||
-        lower.contains('consum');
-
-    final type = hasIncomeWord
-        ? TxType.income
-        : hasExpenseWord
-            ? TxType.expense
-            : (fallbackType ?? TxType.expense);
-
+  void _applyPhrase(String phrase) {
     final data = ref.read(appStateProvider);
-    Account account = fallbackAccount ?? data.accounts.first;
-    var matchedExplicitAccount = false;
-    for (final a in data.accounts) {
-      if (lower.contains(a.name.toLowerCase())) {
-        account = a;
-        matchedExplicitAccount = true;
-        break;
-      }
-    }
-    if (!matchedExplicitAccount) {
-      if (lower.contains('bolívar') || lower.contains('bolivar') || RegExp(r'\bbs\.?\b').hasMatch(lower)) {
-        account = data.accounts.firstWhere(
-          (a) => a.currency == CurrencyCode.ves,
-          orElse: () => account,
-        );
-      } else if (lower.contains('usdt') || lower.contains('binance')) {
-        account = data.accounts.firstWhere(
-          (a) => a.currency == CurrencyCode.usdt,
-          orElse: () => account,
-        );
-      } else if (lower.contains('dólar') || lower.contains('dolar') || lower.contains('usd') || lower.contains('\$')) {
-        account = data.accounts.firstWhere(
-          (a) => a.currency == CurrencyCode.usd,
-          orElse: () => account,
-        );
-      }
-    }
-
-    final matchedMerchant = BrandCatalog.matchByName(input);
-    String? merchantId;
-    if (matchedMerchant != null &&
-        matchedMerchant.group != 've' &&
-        matchedMerchant.group != 'pay' &&
-        matchedMerchant.group != 'credit') {
-      merchantId = matchedMerchant.id;
-    }
-
-    final suggestedCatId = SmartCategorizer.suggestCategory(
-      text: input,
-      type: type,
+    final parsedList = VoiceParser.parsePhrase(
+      phrase,
+      accounts: data.accounts,
       categories: data.categories,
       history: data.transactions,
-      merchantId: merchantId,
+      memory: _memory,
     );
-    final isIncome = type == TxType.income;
-    final cat = data.categories.firstWhere(
-      (c) => c.id == suggestedCatId,
-      orElse: () => data.categories.firstWhere(
-        (c) => c.isIncome == isIncome && c.id != 'cat_transfer',
-        orElse: () => data.categories.first,
-      ),
-    );
-
-    var title = matchedMerchant != null && merchantId != null
-        ? matchedMerchant.name
-        : cat.name;
-    if (merchantId == null) {
-      final afterPrep = RegExp(
-        r'\b(?:en|de|por)\s+([a-záéíóúñ][a-záéíóúñ0-9\s]{2,22})$',
-        caseSensitive: false,
-      ).firstMatch(input.trim());
-      if (afterPrep != null) {
-        final cand = afterPrep.group(1)!.trim();
-        final isAcc = data.accounts.any((a) => cand.toLowerCase().contains(a.name.toLowerCase()));
-        final isCur = ['dolar', 'dólar', 'bolivar', 'bolívar', 'usd', 'usdt', 'bs'].any(cand.toLowerCase().startsWith);
-        if (!isAcc && !isCur) {
-          title = '${cand[0].toUpperCase()}${cand.substring(1)}';
-        }
-      }
-    }
-
-    return _ParsedVoice(
-      type: type,
-      amount: amt,
-      account: account,
-      categoryId: cat.id,
-      categoryName: cat.name,
-      merchantId: merchantId,
-      title: title,
-      raw: input,
-    );
-  }
-
-  void _applyPhrase(String phrase) {
-    final clauses = _splitClauses(phrase);
-    final parsedList = <_ParsedVoice>[];
-    Account? lastAccount;
-    TxType? lastType;
-    for (final c in clauses) {
-      final p = _parseClause(c, fallbackAccount: lastAccount, fallbackType: lastType);
-      if (p != null) {
-        parsedList.add(p);
-        lastAccount = p.account;
-        lastType = p.type;
-      }
-    }
     setState(() {
       _phrase = phrase;
       _userRecording = false;
       _engineListening = false;
+      _finishingTinyAsr = false;
+      _downloadProgress = null;
+      _accountPickerIdx = null;
+      _categoryPickerIdx = null;
       _items = parsedList;
       if (parsedList.isEmpty) {
         _micHint = 'No detecté un monto en "$phrase". Incluye una cantidad.';
       }
+    });
+  }
+
+  void _setItemType(ParsedVoiceItem p, TxType newType, {bool remember = true}) {
+    final data = ref.read(appStateProvider);
+    final isIncome = newType == TxType.income;
+    final currentMatches = data.categories.any((c) => c.id == p.categoryId && c.isIncome == isIncome);
+    if (!currentMatches) {
+      final fallback = data.categories.firstWhere(
+        (c) => c.isIncome == isIncome && c.id != 'cat_transfer',
+        orElse: () => data.categories.first,
+      );
+      p.categoryId = fallback.id;
+      p.categoryName = fallback.name;
+    }
+    setState(() {
+      p.type = newType;
+      p.needsTypeClarification = false;
+    });
+    if (remember && p.intentKeyPhrase != null) {
+      _memory.learnIntent(p.intentKeyPhrase!, newType, categoryId: p.categoryId);
+    }
+  }
+
+  void _setItemAccount(ParsedVoiceItem p, Account acc, {bool learnFuzzy = false}) {
+    final spoken = p.fuzzyAccountSpoken;
+    setState(() {
+      p.account = acc;
+      p.fuzzyAccountSpoken = null;
+      p.needsAccountClarification = false;
+      _accountPickerIdx = null;
+    });
+    if (learnFuzzy && spoken != null) {
+      _memory.learnAccount(spoken, acc.id);
+    }
+  }
+
+  void _setItemCategory(ParsedVoiceItem p, String catId, String catName) {
+    setState(() {
+      p.categoryId = catId;
+      p.categoryName = catName;
+      _categoryPickerIdx = null;
+    });
+    if (p.intentKeyPhrase != null) {
+      _memory.learnIntent(p.intentKeyPhrase!, p.type, categoryId: catId);
+    }
+  }
+
+  void _confirmFuzzyMerchant(ParsedVoiceItem p) {
+    final spoken = p.fuzzyMerchantSpoken;
+    final brandId = p.merchantId;
+    setState(() => p.fuzzyMerchantSpoken = null);
+    if (spoken != null && brandId != null) {
+      _memory.learnMerchant(spoken, brandId);
+    }
+  }
+
+  void _rejectFuzzyMerchant(ParsedVoiceItem p) {
+    setState(() {
+      p.merchantId = null;
+      p.fuzzyMerchantSpoken = null;
+      p.title = p.categoryName;
     });
   }
 
@@ -917,66 +792,8 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
               child: ListView.separated(
                 shrinkWrap: true,
                 itemCount: _items.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 8),
-                itemBuilder: (ctx, i) {
-                  final p = _items[i];
-                  return Container(
-                    padding: const EdgeInsets.all(13),
-                    decoration: BoxDecoration(
-                      color: EpColors.card2(context),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                        color: p.selected ? EpColors.accent(context) : EpColors.line(context),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        if (_items.length > 1)
-                          Checkbox(
-                            value: p.selected,
-                            onChanged: (v) => setState(() => p.selected = v ?? false),
-                          ),
-                        p.merchantId != null
-                            ? BrandLogo(brandId: p.merchantId, size: 38, radius: 11)
-                            : CategoryIconBox(
-                                iconKey: p.type == TxType.income ? 'freelance' : 'market',
-                                color: p.type == TxType.income ? EpColors.green : EpColors.violet,
-                                size: 38,
-                              ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                p.title,
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 14.5,
-                                  color: EpColors.text(context),
-                                ),
-                              ),
-                              Text(
-                                '${p.categoryName} · ${p.account.name} (${p.account.currency.code})',
-                                style: TextStyle(fontSize: 12, color: EpColors.muted(context)),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Text(
-                          '${p.type == TxType.income ? '+' : '-'}${MoneyFormat.format(p.amount, p.account.currency)}',
-                          style: tabular(TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 15,
-                            color: p.type == TxType.income
-                                ? EpColors.incomeColor(context)
-                                : EpColors.text(context),
-                          )),
-                        ),
-                      ],
-                    ),
-                  );
-                },
+                separatorBuilder: (_, _) => const SizedBox(height: 10),
+                itemBuilder: (ctx, i) => _buildResultCard(ctx, i, _items[i]),
               ),
             ),
             const SizedBox(height: 14),
@@ -1024,6 +841,8 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
                 _items = [];
                 _committedText = '';
                 _currentUtterance = '';
+                _accountPickerIdx = null;
+                _categoryPickerIdx = null;
                 _textCtrl.clear();
                 _micHint = 'Toca el micrófono para dictar o escribe abajo';
               }),
@@ -1031,6 +850,373 @@ class _VoiceSheetState extends ConsumerState<_VoiceSheet>
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildResultCard(BuildContext context, int i, ParsedVoiceItem p) {
+    final data = ref.read(appStateProvider);
+    final isIncome = p.type == TxType.income;
+    final showAccounts = _accountPickerIdx == i;
+    final showCategories = _categoryPickerIdx == i;
+    final borderColor = !p.selected
+        ? EpColors.line(context)
+        : (p.hasDoubt ? EpColors.amber.withValues(alpha: 0.7) : EpColors.accent(context));
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 180),
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: EpColors.card2(context),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: borderColor, width: p.hasDoubt ? 1.2 : 1.0),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              if (_items.length > 1)
+                SizedBox(
+                  width: 30,
+                  height: 30,
+                  child: Checkbox(
+                    value: p.selected,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    onChanged: (v) => setState(() => p.selected = v ?? false),
+                  ),
+                ),
+              if (_items.length > 1) const SizedBox(width: 4),
+              p.merchantId != null
+                  ? BrandLogo(brandId: p.merchantId, size: 38, radius: 11)
+                  : CategoryIconBox(
+                      iconKey: isIncome ? 'freelance' : 'market',
+                      color: isIncome ? EpColors.green : EpColors.violet,
+                      size: 38,
+                    ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      p.title,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 14.5,
+                        color: EpColors.text(context),
+                      ),
+                    ),
+                    if (_items.length > 1)
+                      Text(
+                        '«${p.raw}»',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11.5, color: EpColors.muted(context)),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '${isIncome ? '+' : '-'}${MoneyFormat.format(p.amount, p.account.currency)}',
+                style: tabular(TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 15,
+                  color: isIncome ? EpColors.incomeColor(context) : EpColors.text(context),
+                )),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // 1-tap inline quick-edit pills: Tipo · Cuenta · Categoría
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _inlinePill(
+                context,
+                label: isIncome ? 'Ingreso' : 'Gasto',
+                icon: isIncome ? Icons.south_west_rounded : Icons.north_east_rounded,
+                tint: isIncome ? EpColors.green : EpColors.violet,
+                onTap: () => _setItemType(
+                  p,
+                  isIncome ? TxType.expense : TxType.income,
+                ),
+              ),
+              _inlinePill(
+                context,
+                label: '${p.account.name} (${p.account.currency.code})',
+                icon: showAccounts ? Icons.expand_less_rounded : Icons.account_balance_wallet_outlined,
+                active: showAccounts,
+                onTap: () => setState(() {
+                  _accountPickerIdx = showAccounts ? null : i;
+                  _categoryPickerIdx = null;
+                }),
+              ),
+              _inlinePill(
+                context,
+                label: p.categoryName,
+                icon: showCategories ? Icons.expand_less_rounded : Icons.category_outlined,
+                active: showCategories,
+                onTap: () => setState(() {
+                  _categoryPickerIdx = showCategories ? null : i;
+                  _accountPickerIdx = null;
+                }),
+              ),
+            ],
+          ),
+          if (showAccounts) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: data.accounts.map((acc) {
+                final picked = acc.id == p.account.id;
+                return _miniChip(
+                  context,
+                  label: '${acc.name} · ${acc.currency.code}',
+                  selected: picked,
+                  onTap: () => _setItemAccount(p, acc, learnFuzzy: true),
+                );
+              }).toList(),
+            ),
+          ],
+          if (showCategories) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: data.categories
+                  .where((c) => c.isIncome == isIncome && c.id != 'cat_transfer')
+                  .map((c) {
+                    final picked = c.id == p.categoryId;
+                    return _miniChip(
+                      context,
+                      label: c.name,
+                      selected: picked,
+                      onTap: () => _setItemCategory(p, c.id, c.name),
+                    );
+                  })
+                  .toList(),
+            ),
+          ],
+          if (p.hasDoubt) ...[
+            const SizedBox(height: 10),
+            _buildDoubtBox(context, i, p),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDoubtBox(BuildContext context, int i, ParsedVoiceItem p) {
+    final data = ref.read(appStateProvider);
+    final rows = <Widget>[];
+
+    if (p.fuzzyMerchantSpoken != null && p.merchantId != null) {
+      rows.add(
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Escuché «${p.fuzzyMerchantSpoken}» — ¿es ${p.title}?',
+                style: TextStyle(fontSize: 12, color: EpColors.text(context), fontWeight: FontWeight.w600),
+              ),
+            ),
+            const SizedBox(width: 6),
+            _miniChip(
+              context,
+              label: 'Sí',
+              selected: true,
+              onTap: () => _confirmFuzzyMerchant(p),
+            ),
+            const SizedBox(width: 4),
+            _miniChip(
+              context,
+              label: 'No',
+              onTap: () => _rejectFuzzyMerchant(p),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (p.fuzzyAccountSpoken != null) {
+      rows.add(
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Escuché «${p.fuzzyAccountSpoken}» — ¿cuenta ${p.account.name}?',
+                style: TextStyle(fontSize: 12, color: EpColors.text(context), fontWeight: FontWeight.w600),
+              ),
+            ),
+            const SizedBox(width: 6),
+            _miniChip(
+              context,
+              label: 'Sí',
+              selected: true,
+              onTap: () => _setItemAccount(p, p.account, learnFuzzy: true),
+            ),
+            const SizedBox(width: 4),
+            _miniChip(
+              context,
+              label: 'Otra',
+              onTap: () => setState(() {
+                p.fuzzyAccountSpoken = null;
+                _accountPickerIdx = i;
+              }),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (p.needsTypeClarification) {
+      rows.add(
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '¿Fue gasto o ingreso?',
+                style: TextStyle(fontSize: 12, color: EpColors.text(context), fontWeight: FontWeight.w600),
+              ),
+            ),
+            const SizedBox(width: 6),
+            _miniChip(
+              context,
+              label: 'Gasto',
+              selected: p.type == TxType.expense,
+              onTap: () => _setItemType(p, TxType.expense),
+            ),
+            const SizedBox(width: 4),
+            _miniChip(
+              context,
+              label: 'Ingreso',
+              selected: p.type == TxType.income,
+              onTap: () => _setItemType(p, TxType.income),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (p.needsAccountClarification) {
+      rows.add(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '¿En qué cuenta / moneda?',
+              style: TextStyle(fontSize: 12, color: EpColors.text(context), fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: data.accounts.take(5).map((acc) {
+                return _miniChip(
+                  context,
+                  label: '${acc.name} (${acc.currency.code})',
+                  selected: acc.id == p.account.id,
+                  onTap: () => _setItemAccount(p, acc),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: EpColors.amber.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: EpColors.amber.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var idx = 0; idx < rows.length; idx++) ...[
+            if (idx > 0) const SizedBox(height: 8),
+            rows[idx],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _inlinePill(
+    BuildContext context, {
+    required String label,
+    required IconData icon,
+    Color? tint,
+    bool active = false,
+    required VoidCallback onTap,
+  }) {
+    final c = tint ?? (active ? EpColors.accent(context) : EpColors.muted(context));
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: (tint != null || active)
+              ? c.withValues(alpha: 0.14)
+              : EpColors.card(context),
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(
+            color: (tint != null || active)
+                ? c.withValues(alpha: 0.45)
+                : EpColors.line(context),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13, color: c),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: tint != null ? c : EpColors.text(context),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _miniChip(
+    BuildContext context, {
+    required String label,
+    bool selected = false,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? EpColors.violet : EpColors.card(context),
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(
+            color: selected ? EpColors.violet : EpColors.line(context),
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: selected ? Colors.white : EpColors.text(context),
+          ),
+        ),
       ),
     );
   }

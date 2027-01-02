@@ -3,6 +3,7 @@ import 'package:easy_pocket/core/services/security_service.dart';
 import 'package:easy_pocket/core/utils/currency_math.dart';
 import 'package:easy_pocket/core/utils/formatters.dart';
 import 'package:easy_pocket/core/utils/smart_categorizer.dart';
+import 'package:easy_pocket/core/utils/voice_parser.dart';
 import 'package:easy_pocket/data/database/seed_data.dart';
 import 'package:easy_pocket/data/models/cashea_plan.dart';
 import 'package:easy_pocket/data/models/enums.dart';
@@ -177,5 +178,68 @@ void main() {
     expect(restored.shoppingLists.length, 1);
     expect(restored.shoppingLists.first.items.length, initial.shoppingList.length);
     expect(restored.recurring.any((r) => r.autoRecord), isTrue);
+  });
+
+  test('VoiceParser splits periods, merges orphan amounts, matches Venezuelan phonetics, and flags doubts', () {
+    final data = SeedData.createInitial();
+
+    // Real screenshot #1: "3500 gastos farmató. 10500 pago cliente. 13500 deuda."
+    final items1 = VoiceParser.parsePhrase(
+      '3500 gastos farmató. 10500 pago cliente. 13500 deuda.',
+      accounts: data.accounts,
+      categories: data.categories,
+      history: data.transactions,
+    );
+    expect(items1.length, 3);
+    expect(items1[0].amount, 3500);
+    expect(items1[0].type, TxType.expense);
+    expect(items1[0].merchantId, 'farmatodo');
+    expect(items1[0].title, 'Farmatodo');
+    expect(items1[0].categoryId, 'cat_health');
+    expect(items1[0].fuzzyMerchantSpoken, isNotNull);
+
+    expect(items1[1].amount, 10500);
+    expect(items1[1].type, TxType.income);
+    expect(items1[1].title, 'Pago cliente');
+
+    expect(items1[2].amount, 13500);
+    expect(items1[2].title, 'Deuda');
+    expect(items1[2].needsTypeClarification, isTrue);
+
+    // Real screenshot #2: "13500 gastos farmató. 50. Pago cliente manesco. 13250 pago mercantil."
+    final items2 = VoiceParser.parsePhrase(
+      '13500 gastos farmató. 50. Pago cliente manesco. 13250 pago mercantil.',
+      accounts: data.accounts,
+      categories: data.categories,
+      history: data.transactions,
+    );
+    expect(items2.length, 3);
+    expect(items2[0].amount, 13500);
+    expect(items2[0].merchantId, 'farmatodo');
+
+    expect(items2[1].amount, 50);
+    expect(items2[1].type, TxType.income);
+    expect(items2[1].account.name.toLowerCase(), contains('banesco'));
+    expect(items2[1].fuzzyAccountSpoken, isNotNull);
+
+    expect(items2[2].amount, 13250);
+    expect(items2[2].account.name.toLowerCase(), contains('mercantil'));
+    expect(items2[2].needsTypeClarification, isTrue);
+
+    // Once user confirms via VoiceMemory, doubts disappear on future dictations
+    final learned = VoiceMemory(
+      merchantAliases: {'farmato': 'farmatodo'},
+      accountAliases: {'manesco': items2[1].account.id},
+      phraseTypes: {'deuda': 'expense'},
+    );
+    final itemsLearned = VoiceParser.parsePhrase(
+      '3500 gastos farmató. 13500 deuda.',
+      accounts: data.accounts,
+      categories: data.categories,
+      history: data.transactions,
+      memory: learned,
+    );
+    expect(itemsLearned[0].fuzzyMerchantSpoken, isNull);
+    expect(itemsLearned[1].needsTypeClarification, isFalse);
   });
 }
